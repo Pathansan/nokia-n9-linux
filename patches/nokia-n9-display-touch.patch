@@ -1,0 +1,246 @@
+diff --git a/arch/arm/boot/dts/ti/omap/omap3-n9.dts b/arch/arm/boot/dts/ti/omap/omap3-n9.dts
+index a3cf3f443..1b614e51e 100644
+--- a/arch/arm/boot/dts/ti/omap/omap3-n9.dts
++++ b/arch/arm/boot/dts/ti/omap/omap3-n9.dts
+@@ -15,6 +15,26 @@ / {
+ 	compatible = "nokia,omap3-n9", "ti,omap3630", "ti,omap3";
+ };
+ 
++&omap3_pmx_core {
++	dsi_pins: dsi-pins {
++		pinctrl-single,pins = <
++			OMAP3_CORE1_IOPAD(0x20dc, PIN_OUTPUT | MUX_MODE1) /* dsi_dx0 - data0+ */
++			OMAP3_CORE1_IOPAD(0x20de, PIN_OUTPUT | MUX_MODE1) /* dsi_dy0 - data0- */
++			OMAP3_CORE1_IOPAD(0x20e0, PIN_OUTPUT | MUX_MODE1) /* dsi_dx1 - clk+   */
++			OMAP3_CORE1_IOPAD(0x20e2, PIN_OUTPUT | MUX_MODE1) /* dsi_dy1 - clk-   */
++			OMAP3_CORE1_IOPAD(0x20e4, PIN_OUTPUT | MUX_MODE1) /* dsi_dx2 - data1+ */
++			OMAP3_CORE1_IOPAD(0x20e6, PIN_OUTPUT | MUX_MODE1) /* dsi_dy2 - data1- */
++		>;
++	};
++
++	display_pins: display-pins {
++		pinctrl-single,pins = <
++			OMAP3_CORE1_IOPAD(0x20ca, PIN_INPUT | MUX_MODE4) /* gpio 62 - display te */
++			OMAP3_CORE1_IOPAD(0x20fe, PIN_OUTPUT | MUX_MODE4) /* gpio 87 - display reset */
++		>;
++	};
++};
++
+ &i2c2 {
+ 	smia_1: camera@10 {
+ 		compatible = "nokia,smia";
+@@ -82,3 +102,49 @@ &twl_keypad {
+ 			 MATRIX_KEY(7, 8, KEY_VOLUMEDOWN)
+ 			 >;
+ };
++
++&dss {
++	status = "okay";
++
++	vdda_video-supply = <&vdac>;
++};
++
++&dsi {
++	status = "okay";
++
++	pinctrl-names = "default";
++	pinctrl-0 = <&dsi_pins>;
++
++	vdd-supply = <&vpll2>;
++
++	port {
++		dsi_out_ep: endpoint {
++			remote-endpoint = <&lcd0_in>;
++			lanes = <2 3 4 5 0 1>;
++		};
++	};
++
++	lcd0: panel@0 {
++		compatible = "nokia,pyrenees", "panel-dsi-cm";
++		reg = <0>;
++		label = "lcd0";
++
++		pinctrl-names = "default";
++		pinctrl-0 = <&display_pins>;
++
++		vpnl-supply = <&vmmc2>;
++		vddi-supply = <&vio>;
++
++		reset-gpios = <&gpio3 23 GPIO_ACTIVE_HIGH>;	/* 87 */
++		te-gpios = <&gpio2 30 GPIO_ACTIVE_HIGH>;	/* 62 */
++
++		width-mm = <48>; /* 48.240 mm */
++		height-mm = <87>; /* 86.832 mm */
++
++		port {
++			lcd0_in: endpoint {
++				remote-endpoint = <&dsi_out_ep>;
++			};
++		};
++	};
++};
+diff --git a/arch/arm/boot/dts/ti/omap/omap3-n950-n9.dtsi b/arch/arm/boot/dts/ti/omap/omap3-n950-n9.dtsi
+index aa4fcdbed..bc2554825 100644
+--- a/arch/arm/boot/dts/ti/omap/omap3-n950-n9.dtsi
++++ b/arch/arm/boot/dts/ti/omap/omap3-n950-n9.dtsi
+@@ -130,6 +130,12 @@ OMAP3_CORE1_IOPAD(0x2178, PIN_OUTPUT | MUX_MODE0)		/* uart2_tx */
+ 			OMAP3_CORE1_IOPAD(0x217a, PIN_INPUT | MUX_MODE0)		/* uart2_rx */
+ 		>;
+ 	};
++
++	ts_pins: ts-pins {
++		pinctrl-single,pins = <
++			OMAP3_CORE1_IOPAD(0x20f2, PIN_OUTPUT | MUX_MODE4)	/* dss_data11.gpio_81 -> TRESX */
++		>;
++	};
+ };
+ 
+ &omap3_pmx_core2 {
+@@ -188,6 +194,7 @@ &vaux1 {
+ 	regulator-name = "vaux1";
+ 	regulator-min-microvolt = <2800000>;
+ 	regulator-max-microvolt = <2800000>;
++	regulator-always-on; /* needed for Atmel maXTouch */
+ };
+ 
+ /* CSI-2 receiver */
+@@ -250,6 +257,7 @@ &vio {
+ 	regulator-name = "vio";
+ 	regulator-min-microvolt = <1800000>;
+ 	regulator-max-microvolt = <1800000>;
++	regulator-always-on; /* needed for Atmel maXTouch */
+ };
+ 
+ &i2c2 {
+@@ -272,6 +280,18 @@ as3645a_indicator: indicator@1 {
+ 			led-max-microamp = <10000>;
+ 		};
+ 	};
++
++	touch@4b {
++		compatible = "atmel,maxtouch";
++		reg = <0x4b>;
++
++		pinctrl-names = "default";
++		pinctrl-0 = <&ts_pins>;
++
++		interrupt-parent = <&gpio2>;
++		interrupts = <29 IRQ_TYPE_EDGE_FALLING>; /* gpio_61 */
++		reset-gpios = <&gpio3 17 GPIO_ACTIVE_LOW>; /* gpio_81 */
++	};
+ };
+ 
+ &i2c3 {
+diff --git a/drivers/gpu/drm/omapdrm/dss/dispc.c b/drivers/gpu/drm/omapdrm/dss/dispc.c
+index c26aab493..33226c7b2 100644
+--- a/drivers/gpu/drm/omapdrm/dss/dispc.c
++++ b/drivers/gpu/drm/omapdrm/dss/dispc.c
+@@ -2810,8 +2810,19 @@ int dispc_ovl_setup(struct dispc_device *dispc,
+ 		oi->zorder, oi->pre_mult_alpha, oi->global_alpha,
+ 		oi->rotation_type, replication, vm, mem_to_mem,
+ 		oi->color_encoding, oi->color_range);
++	if (r)
++		return r;
+ 
+-	return r;
++	if (mgr_fld_read(dispc, channel, DISPC_MGR_FLD_STALLMODE) &&
++	    dispc_has_feature(dispc, FEAT_OMAP3_DSI_FIFO_BUG)) {
++		u32 fifo_low, fifo_high;
++
++		dispc_ovl_compute_fifo_thresholds(dispc, plane, &fifo_low,
++						  &fifo_high, false, true);
++		dispc_ovl_set_fifo_threshold(dispc, plane, fifo_low, fifo_high);
++	}
++
++	return 0;
+ }
+ 
+ int dispc_wb_setup(struct dispc_device *dispc,
+diff --git a/drivers/gpu/drm/omapdrm/omap_drv.c b/drivers/gpu/drm/omapdrm/omap_drv.c
+index 13790d3ac..e90c06ffb 100644
+--- a/drivers/gpu/drm/omapdrm/omap_drv.c
++++ b/drivers/gpu/drm/omapdrm/omap_drv.c
+@@ -75,36 +75,12 @@ static void omap_atomic_commit_tail(struct drm_atomic_state *old_state)
+ 	/* Apply the atomic update. */
+ 	drm_atomic_helper_commit_modeset_disables(dev, old_state);
+ 
+-	if (priv->omaprev != 0x3430) {
+-		/* With the current dss dispc implementation we have to enable
+-		 * the new modeset before we can commit planes. The dispc ovl
+-		 * configuration relies on the video mode configuration been
+-		 * written into the HW when the ovl configuration is
+-		 * calculated.
+-		 *
+-		 * This approach is not ideal because after a mode change the
+-		 * plane update is executed only after the first vblank
+-		 * interrupt. The dispc implementation should be fixed so that
+-		 * it is able use uncommitted drm state information.
+-		 */
+-		drm_atomic_helper_commit_modeset_enables(dev, old_state);
+-		omap_atomic_wait_for_completion(dev, old_state);
+-
+-		drm_atomic_helper_commit_planes(dev, old_state, 0);
+-
+-		drm_atomic_helper_commit_hw_done(old_state);
+-	} else {
+-		/*
+-		 * OMAP3 DSS seems to have issues with the work-around above,
+-		 * resulting in endless sync losts if a crtc is enabled without
+-		 * a plane. For now, skip the WA for OMAP3.
+-		 */
+-		drm_atomic_helper_commit_planes(dev, old_state, 0);
++	drm_atomic_helper_commit_modeset_enables(dev, old_state);
++	omap_atomic_wait_for_completion(dev, old_state);
+ 
+-		drm_atomic_helper_commit_modeset_enables(dev, old_state);
++	drm_atomic_helper_commit_planes(dev, old_state, 0);
+ 
+-		drm_atomic_helper_commit_hw_done(old_state);
+-	}
++	drm_atomic_helper_commit_hw_done(old_state);
+ 
+ 	/*
+ 	 * Wait for completion of the page flips to ensure that old buffers
+diff --git a/drivers/gpu/drm/panel/panel-dsi-cm.c b/drivers/gpu/drm/panel/panel-dsi-cm.c
+index 6b3f4d664..cc34a54a4 100644
+--- a/drivers/gpu/drm/panel/panel-dsi-cm.c
++++ b/drivers/gpu/drm/panel/panel-dsi-cm.c
+@@ -191,6 +191,8 @@ static int dsicm_bl_update_status(struct backlight_device *dev)
+ 	int r = 0;
+ 	int level = backlight_get_brightness(dev);
+ 
++	level = 0xff;
++
+ 	dev_dbg(&ddata->dsi->dev, "update brightness to %d\n", level);
+ 
+ 	mutex_lock(&ddata->lock);
+@@ -536,6 +538,7 @@ static int dsicm_probe(struct mipi_dsi_device *dsi)
+ 	if (ddata->use_dsi_backlight) {
+ 		struct backlight_properties props = { 0 };
+ 		props.max_brightness = 255;
++		props.brightness = 255;
+ 		props.type = BACKLIGHT_RAW;
+ 
+ 		bldev = devm_backlight_device_register(dev, dev_name(dev),
+@@ -628,9 +631,21 @@ static const struct dsic_panel_data droid4_data = {
+ 	.te_support = false,
+ };
+ 
++static const struct dsic_panel_data pyrenees_data = {
++	.xres = 480,
++	.yres = 854,
++	.refresh = 60,
++	.width_mm = 48,
++	.height_mm = 87,
++	.max_hs_rate = 300000000,
++	.max_lp_rate = 10000000,
++	.te_support = false,
++};
++
+ static const struct of_device_id dsicm_of_match[] = {
+ 	{ .compatible = "tpo,taal", .data = &taal_data },
+ 	{ .compatible = "nokia,himalaya", &himalaya_data },
++	{ .compatible = "nokia,pyrenees", .data = &pyrenees_data },
+ 	{ .compatible = "motorola,droid4-panel", &droid4_data },
+ 	{},
+ };

@@ -73,7 +73,11 @@ iface usb0 inet static
     netmask 255.255.255.0
 EOF
 
-echo "g_ether" >> "${ROOTFS_DIR}/etc/modules"
+cat <<'EOF' >> "${ROOTFS_DIR}/etc/modules"
+phy-twl4030-usb
+omap2430
+g_ether
+EOF
 
 # Configure root and n9 user passwords (both "n9")
 HASH=$(openssl passwd -6 "n9")
@@ -99,9 +103,12 @@ EOF
 chmod +x "${ROOTFS_DIR}/etc/local.d/00-busybox-links.start"
 [ -e "${ROOTFS_DIR}/etc/init.d/local" ] && ln -sf /etc/init.d/local "${ROOTFS_DIR}/etc/runlevels/default/local"
 
-echo "Installing kernel modules (${KERNEL_VER}) into rootfs..."
-mkdir -p "${ROOTFS_DIR}/lib/modules"
+echo "Installing kernel modules (${KERNEL_VER}) and stock firmware blobs into rootfs..."
+mkdir -p "${ROOTFS_DIR}/lib/modules" "${ROOTFS_DIR}/lib/firmware"
 cp -a "${MOD_DIR}/lib/modules/${KERNEL_VER}" "${ROOTFS_DIR}/lib/modules/"
+if [ -d "${WORK_DIR}/backup/firmware" ]; then
+    cp -a "${WORK_DIR}/backup/firmware/." "${ROOTFS_DIR}/lib/firmware/"
+fi
 depmod -b "${ROOTFS_DIR}" "${KERNEL_VER}"
 
 echo "Creating rootfs tarball..."

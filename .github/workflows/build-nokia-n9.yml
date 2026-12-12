@@ -1,4 +1,4 @@
-name: Build Nokia N9 Linux
+name: Build Nokia N9 Linux (Debian 12 XFCE4)
 
 on:
   push:
@@ -19,31 +19,102 @@ jobs:
             ca-certificates curl wget git xz-utils build-essential \
             bc bison flex libssl-dev libelf-dev lzop u-boot-tools \
             device-tree-compiler cpio kmod gcc-arm-linux-gnueabihf \
-            debootstrap qemu-user-static e2fsprogs dosfstools rsync
+            debootstrap qemu-user-static e2fsprogs dosfstools rsync \
+            busybox-static
 
-      - name: Build Linux 6.6 LTS kernel for Nokia N9
+      - name: Build embedded initramfs
+        run: |
+          mkdir -p out initramfs/bin initramfs/sbin initramfs/proc initramfs/sys initramfs/dev initramfs/mnt/mydocs initramfs/newroot
+          curl -fsSL https://dl-cdn.alpinelinux.org/alpine/v3.20/main/armv7/APKINDEX.tar.gz -o /tmp/idx.tar.gz
+          BB_VER=$(tar -xOzf /tmp/idx.tar.gz APKINDEX | awk '/^P:busybox-static$/{f=1} f && /^V:/{print substr($0,3); exit}')
+          curl -fsSL "https://dl-cdn.alpinelinux.org/alpine/v3.20/main/armv7/busybox-static-${BB_VER}.apk" -o /tmp/bb.apk
+          tar -xzf /tmp/bb.apk -C /tmp bin/busybox.static 2>/dev/null || true
+          cp /tmp/bin/busybox.static initramfs/bin/busybox
+          chmod +x initramfs/bin/busybox
+          for cmd in sh mount umount mkdir sleep switch_root losetup mdev cat ls echo ifconfig ip telnetd dmesg sync; do
+            ln -sf /bin/busybox "initramfs/bin/${cmd}"
+          done
+          cat <<'EOF' > initramfs/init
+          #!/bin/sh
+          mount -t proc proc /proc
+          mount -t sysfs sysfs /sys
+          mount -t devtmpfs devtmpfs /dev
+          ifconfig usb0 192.168.42.1 netmask 255.255.255.0 up 2>/dev/null || true
+          (while true; do
+            for wd in /dev/watchdog*; do
+              [ -c "$wd" ] && echo X > "$wd" 2>/dev/null || true
+            done
+            sleep 2
+          done) &
+          i=0
+          while [ ! -b /dev/mmcblk0p1 ] && [ "$i" -lt 15 ]; do
+            sleep 1
+            i=$((i + 1))
+          done
+          if mount -t vfat -o rw /dev/mmcblk0p1 /mnt/mydocs 2>/dev/null; then
+            mkdir -p /mnt/mydocs/linux
+            dmesg > /mnt/mydocs/linux/boot.log 2>&1 || true
+            sync
+            for img in nokia-n9-debian12-xfce.ext4 nokia-n9-rootfs.ext4; do
+              if [ -f "/mnt/mydocs/linux/$img" ]; then
+                if mount -t ext4 -o loop,rw "/mnt/mydocs/linux/$img" /newroot 2>/dev/null; then
+                  mkdir -p /newroot/mnt/mydocs
+                  mount --move /mnt/mydocs /newroot/mnt/mydocs 2>/dev/null || true
+                  exec switch_root /newroot /sbin/init
+                fi
+              fi
+            done
+          fi
+          telnetd -l /bin/sh 2>/dev/null || true
+          exec /bin/sh
+          EOF
+          chmod +x initramfs/init
+          (cd initramfs && find . -print0 | cpio --null -ov --format=newc 2>/dev/null > "$PWD/../out/initramfs.cpio")
+          gzip -9 -c out/initramfs.cpio > out/initramfs.cpio.gz
+
+      - name: Build patched Linux 6.6 LTS kernel for Nokia N9
         run: |
           mkdir -p out
           git clone --depth 1 --branch linux-6.6.y \
             https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git linux-src
           cd linux-src
+          git apply ../patches/nokia-n9-display-touch.patch
           export ARCH=arm
           export CROSS_COMPILE=arm-linux-gnueabihf-
           make omap2plus_defconfig
           ./scripts/config \
             --enable ARM_APPENDED_DTB \
             --enable ARM_ATAG_DTB_COMPAT \
+            --enable ARM_ATAG_DTB_COMPAT_CMDLINE_EXTEND \
+            --set-str CMDLINE "console=tty0 ignore_loglevel" \
+            --enable CMDLINE_EXTEND \
             --enable DEVTMPFS \
             --enable DEVTMPFS_MOUNT \
             --enable EXT4_FS \
             --enable BTRFS_FS \
+            --enable MMC_OMAP_HS \
+            --enable WATCHDOG \
+            --enable WATCHDOG_HANDLE_BOOT_ENABLED \
+            --enable OMAP_WATCHDOG \
+            --enable TWL4030_WATCHDOG \
+            --enable DRM \
+            --enable DRM_FBDEV_EMULATION \
+            --enable DRM_OMAP \
+            --enable DRM_PANEL_DSI_CM \
+            --enable FRAMEBUFFER_CONSOLE \
+            --enable TOUCHSCREEN_ATMEL_MXT \
+            --enable USB \
             --enable USB_GADGET \
             --enable USB_MUSB_HDRC \
             --enable USB_MUSB_OMAP2PLUS \
+            --enable USB_MUSB_GADGET \
+            --enable TWL4030_USB \
+            --enable NOP_USB_XCEIV \
             --enable USB_ETH \
             --enable USB_ETH_RNDIS \
-            --enable USB_G_MULTI \
-            --enable USB_G_NCM
+            --disable USB_G_MULTI \
+            --disable USB_G_NCM \
+            --set-str INITRAMFS_SOURCE "$PWD/../out/initramfs.cpio"
           make olddefconfig
           make -j"$(nproc)" zImage modules ti/omap/omap3-n9.dtb
           cp arch/arm/boot/zImage ../out/zImage
@@ -53,7 +124,7 @@ jobs:
           make INSTALL_MOD_PATH=../out/modules modules_install
           make -s kernelrelease > ../out/kernel.release
 
-      - name: Build Debian 12 (armhf) rootfs
+      - name: Build Debian 12 (armhf) XFCE4 Graphical Rootfs
         run: |
           sudo bash -c '
             set -euo pipefail
@@ -66,12 +137,30 @@ jobs:
             rm -rf "$ROOTFS_DIR"
             mkdir -p "$ROOTFS_DIR"
 
-            debootstrap --arch=armhf --foreign --variant=minbase \
-              --include=systemd,systemd-sysv,udev,kmod,iproute2,iputils-ping,ifupdown,openssh-server,sudo,nano,ca-certificates,wpasupplicant,wireless-tools,dbus \
+            debootstrap --arch=armhf --foreign \
+              --include=systemd,systemd-sysv,udev,kmod,iproute2,iputils-ping,ifupdown,openssh-server,sudo,nano,ca-certificates,network-manager,dbus,locales \
               bookworm "$ROOTFS_DIR" http://deb.debian.org/debian
 
             cp /usr/bin/qemu-arm-static "$ROOTFS_DIR/usr/bin/"
             chroot "$ROOTFS_DIR" /debootstrap/debootstrap --second-stage
+
+            cat <<EOF > "$ROOTFS_DIR/etc/apt/sources.list"
+          deb http://deb.debian.org/debian bookworm main contrib non-free-firmware
+          deb http://deb.debian.org/debian bookworm-updates main contrib non-free-firmware
+          deb http://deb.debian.org/debian-security bookworm-security main contrib non-free-firmware
+          EOF
+
+            chroot "$ROOTFS_DIR" /bin/bash -c "
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-input-libinput \
+                xfce4 xfce4-terminal lightdm lightdm-gtk-greeter \
+                onboard network-manager-gnome netsurf-gtk \
+                firmware-ti-connectivity wireless-tools wpasupplicant
+              apt-get clean
+              rm -rf /var/lib/apt/lists/*
+            "
 
             echo "nokia-n9" > "$ROOTFS_DIR/etc/hostname"
             printf "127.0.0.1\tlocalhost\n127.0.1.1\tnokia-n9\n" > "$ROOTFS_DIR/etc/hosts"
@@ -87,34 +176,53 @@ jobs:
               address 192.168.42.1
               netmask 255.255.255.0
           EOF
-            echo "g_ether" >> "$ROOTFS_DIR/etc/modules"
+
+            mkdir -p "$ROOTFS_DIR/etc/lightdm/lightdm.conf.d"
+            cat <<EOF > "$ROOTFS_DIR/etc/lightdm/lightdm.conf.d/50-autologin.conf"
+          [Seat:*]
+          autologin-user=n9
+          autologin-user-timeout=0
+          EOF
+
+            mkdir -p "$ROOTFS_DIR/etc/X11/xorg.conf.d"
+            cat <<EOF > "$ROOTFS_DIR/etc/X11/xorg.conf.d/10-fbdev.conf"
+          Section "Device"
+              Identifier "OMAP3 FB"
+              Driver "fbdev"
+              Option "fbdev" "/dev/fb0"
+          EndSection
+          EOF
 
             chroot "$ROOTFS_DIR" /bin/bash -c "
               echo root:n9 | chpasswd
-              useradd -m -s /bin/bash -G sudo n9
+              useradd -m -s /bin/bash -G sudo,video,input,netdev n9
               echo n9:n9 | chpasswd
               systemctl enable ssh || true
+              systemctl enable lightdm || true
+              systemctl enable NetworkManager || true
             "
 
-            mkdir -p "$ROOTFS_DIR/lib/modules"
+            mkdir -p "$ROOTFS_DIR/lib/modules" "$ROOTFS_DIR/lib/firmware"
             cp -a "$MOD_DIR/lib/modules/$KERNEL_VER" "$ROOTFS_DIR/lib/modules/"
+            cp "$WORK_DIR/firmware/maxtouch.cfg" "$ROOTFS_DIR/lib/firmware/maxtouch.cfg"
             depmod -b "$ROOTFS_DIR" "$KERNEL_VER"
             rm -f "$ROOTFS_DIR/usr/bin/qemu-arm-static"
 
-            tar -C "$ROOTFS_DIR" -czf "$OUT_DIR/nokia-n9-debian-armhf-rootfs.tar.gz" .
-            truncate -s 1536M "$OUT_DIR/nokia-n9-rootfs.ext4"
-            mkfs.ext4 -L "n9-linux" -d "$ROOTFS_DIR" "$OUT_DIR/nokia-n9-rootfs.ext4"
-            gzip -9 "$OUT_DIR/nokia-n9-rootfs.ext4"
+            tar -C "$ROOTFS_DIR" -czf "$OUT_DIR/nokia-n9-debian12-xfce-rootfs.tar.gz" .
+            truncate -s 2560M "$OUT_DIR/nokia-n9-debian12-xfce.ext4"
+            mkfs.ext4 -L "n9-debian12" -d "$ROOTFS_DIR" "$OUT_DIR/nokia-n9-debian12-xfce.ext4"
+            gzip -9 "$OUT_DIR/nokia-n9-debian12-xfce.ext4"
           '
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: nokia-n9-linux-build
+          name: nokia-n9-debian12-xfce
           path: |
             out/zImage
             out/omap3-n9.dtb
             out/zImage-dtb
+            out/initramfs.cpio.gz
             out/kernel.release
-            out/nokia-n9-debian-armhf-rootfs.tar.gz
-            out/nokia-n9-rootfs.ext4.gz
+            out/nokia-n9-debian12-xfce-rootfs.tar.gz
+            out/nokia-n9-debian12-xfce.ext4.gz

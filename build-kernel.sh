@@ -23,29 +23,42 @@ export CROSS_COMPILE=arm-linux-gnueabihf-
 echo "Configuring omap2plus_defconfig..."
 make omap2plus_defconfig
 
-# Enable appended DTB (needed for Nokia N9 Ubiboot/kexec) and built-in display + USB gadget
+# Enable appended DTB, embedded initramfs, built-in watchdogs, display, and USB gadget
 ./scripts/config \
     --enable ARM_APPENDED_DTB \
     --enable ARM_ATAG_DTB_COMPAT \
+    --enable ARM_ATAG_DTB_COMPAT_CMDLINE_EXTEND \
+    --set-str CMDLINE "console=tty0 ignore_loglevel" \
+    --enable CMDLINE_EXTEND \
     --enable DEVTMPFS \
     --enable DEVTMPFS_MOUNT \
     --enable EXT4_FS \
     --enable BTRFS_FS \
     --enable MMC_OMAP_HS \
+    --enable WATCHDOG \
+    --enable WATCHDOG_HANDLE_BOOT_ENABLED \
+    --enable OMAP_WATCHDOG \
+    --enable TWL4030_WATCHDOG \
     --enable DRM \
     --enable DRM_FBDEV_EMULATION \
     --enable DRM_OMAP \
     --enable DRM_PANEL_DSI_CM \
     --enable FRAMEBUFFER_CONSOLE \
+    --enable USB \
     --enable USB_GADGET \
     --enable USB_MUSB_HDRC \
     --enable USB_MUSB_OMAP2PLUS \
-    --enable USB_MUSB_DUAL_ROLE \
-    --enable PHY_TWL4030_USB \
+    --enable USB_MUSB_GADGET \
+    --enable TWL4030_USB \
+    --enable NOP_USB_XCEIV \
     --enable USB_ETH \
     --enable USB_ETH_RNDIS \
-    --enable USB_G_MULTI \
-    --enable USB_G_NCM
+    --disable USB_G_MULTI \
+    --disable USB_G_NCM
+
+if [ -f "${OUT_DIR}/initramfs.cpio" ]; then
+    ./scripts/config --set-str INITRAMFS_SOURCE "${OUT_DIR}/initramfs.cpio"
+fi
 
 make olddefconfig
 
