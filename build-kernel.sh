@@ -23,7 +23,7 @@ export CROSS_COMPILE=arm-linux-gnueabihf-
 echo "Configuring omap2plus_defconfig..."
 make omap2plus_defconfig
 
-# Enable appended DTB (needed for Nokia N9 Ubiboot/kexec) and USB gadget networking
+# Enable appended DTB (needed for Nokia N9 Ubiboot/kexec) and built-in display + USB gadget
 ./scripts/config \
     --enable ARM_APPENDED_DTB \
     --enable ARM_ATAG_DTB_COMPAT \
@@ -31,9 +31,17 @@ make omap2plus_defconfig
     --enable DEVTMPFS_MOUNT \
     --enable EXT4_FS \
     --enable BTRFS_FS \
+    --enable MMC_OMAP_HS \
+    --enable DRM \
+    --enable DRM_FBDEV_EMULATION \
+    --enable DRM_OMAP \
+    --enable DRM_PANEL_DSI_CM \
+    --enable FRAMEBUFFER_CONSOLE \
     --enable USB_GADGET \
     --enable USB_MUSB_HDRC \
     --enable USB_MUSB_OMAP2PLUS \
+    --enable USB_MUSB_DUAL_ROLE \
+    --enable PHY_TWL4030_USB \
     --enable USB_ETH \
     --enable USB_ETH_RNDIS \
     --enable USB_G_MULTI \
