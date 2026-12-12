@@ -1,35 +1,34 @@
-# Nokia N9 (RM-696) Mainline Linux & Debian Rootfs Builder
+# Nokia N9 (RM-696) Mainline Linux 6.6 LTS & Debian 12 XFCE4 Builder
 
-Automated cross-build setup for running a modern mainline **Linux 6.6 LTS** kernel (`omap2plus_defconfig` + `ti/omap/omap3-n9.dtb`) with a **Debian 12 (Bookworm) `armhf`** root filesystem on the **Nokia N9** (TI OMAP3630, ARMv7).
+Automated cross-build setup for running a patched mainline **Linux 6.6 LTS** kernel (`omap3-n9.dtb` with `nokia,pyrenees` AMOLED DSI display + Atmel maXTouch touchscreen) with a **Debian 12 (Bookworm) `armhf` XFCE4** graphical desktop (or lightweight **Alpine 3.20 `armv7`** test rootfs) on the **Nokia N9** (TI OMAP3630, ARMv7).
 
 ## What This Builds
 
-- `out/zImage` — Mainline Linux 6.6 LTS ARMv7 kernel
-- `out/omap3-n9.dtb` — Device tree blob for Nokia N9 (`ti/omap/omap3-n9.dtb`)
-- `out/zImage-dtb` — Kernel with appended DTB (for Ubiboot / `kexec`)
-- `out/nokia-n9-debian-armhf-rootfs.tar.gz` — Debian 12 `armhf` rootfs tarball with kernel modules
-- `out/nokia-n9-rootfs.ext4` — 1.5 GB sparse `ext4` rootfs image
+- `out/zImage-dtb` — Self-contained OMAP3-only GZIP kernel with appended `omap3-n9.dtb` and embedded `initramfs`
+- `out/omap3-n9.dtb` — Patched Nokia N9 device tree (`nokia,pyrenees` AMOLED display + `atmel,maxtouch` touchscreen)
+- `nokia-n9-debian12-xfce.ext4.gz` — Built via GitHub Actions: Debian 12 `armhf` + XFCE4 + LightDM (auto-login `n9`) + Onboard virtual keyboard + NetworkManager + `firmware-ti-connectivity` + `maxtouch.cfg`
+- `out/nokia-n9-rootfs.ext4` — Lightweight Alpine 3.20 `armv7` test rootfs (built locally via rootless Podman)
 
-## Default Rootfs Configuration
+## Default Configuration
 
 - **Hostname:** `nokia-n9`
-- **Users:** `root` (password `n9`), `n9` (password `n9`, `sudo` enabled)
-- **USB Gadget Networking (`usb0`):** Static IP `192.168.42.1/24` with `g_ether` and OpenSSH server enabled (`ssh n9@192.168.42.1`)
+- **Users:** `root` (password `n9`), `n9` (password `n9`, `sudo` enabled, LightDM auto-login)
+- **USB Gadget Networking (`usb0`):** Static IP `192.168.42.1/24` (`g_ether`) with OpenSSH enabled (`ssh n9@192.168.42.1`)
+- **Boot log:** `initramfs` automatically writes `dmesg` to `MyDocs/linux/boot.log`
 
-## Local Build (Podman)
+## Safety Notes for Nokia N9 (`RM-696`) Testing
+
+- **Never enable `no-ext-wd` or `no-lifeguard-reset` (`0xFFFF -F ...`):** Setting R&D mode + `no-ext-wd` can prevent the hardware power-button reset from working if stock MeeGo stalls on `bootreason usb`.
+- **Keep R&D mode disabled (`-R 0`):** Our Linux 6.6 kernel stops `twl4030_wdt` automatically on probe (`twl4030_wdt_stop`) and auto-pets `omap_wdt` in kernel space (`CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y`), so R&D watchdog flags are unnecessary.
+- **Never touch `/dev/watchdog*` in `initramfs`** without keeping it open (writing `X` and closing re-arms a 60s reset).
+- **RAM-booting with `0xFFFF`:** Always pass `-l -b` with **no custom cmdline** (the kernel's built-in `CONFIG_CMDLINE="console=tty0 ignore_loglevel"` is used automatically).
+
+## Helper Scripts
 
 ```bash
-podman build -t nokia-n9-builder .
-podman run --rm -v "$PWD:/work:Z" nokia-n9-builder /work/build-kernel.sh
-podman run --rm -v "$PWD:/work:Z" nokia-n9-builder /work/build-rootfs.sh
+# Safely RAM-boot Linux 6.6 without modifying flash or R&D flags:
+./tools/ram-boot.sh
+
+# Disable R&D mode and restore normal stock watchdogs/power-button behavior:
+./tools/disable-rd-mode.sh
 ```
-
-## GitHub Actions Build
-
-Pushing to `main` or triggering the **Build Nokia N9 Linux** workflow manually runs the full kernel + rootfs build on GitHub runners and publishes the outputs as workflow artifacts.
-
-## Flashing Notes (Nokia N9)
-
-1. Put the Nokia N9 into **Flash/Update mode** (not Mass Storage mode).
-2. Use **Ubiboot** + Nokia's `flasher` utility to dual-boot or chainload `zImage-dtb` with your rootfs placed on an eMMC partition or unpacked onto `/home` / dedicated Linux partition.
-3. Keep a backup of your stock MeeGo 1.2 Harmattan firmware (`firmware.bin` / `emmc.bin`) before modifying partitions.

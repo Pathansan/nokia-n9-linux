@@ -34,13 +34,6 @@ mount -t devtmpfs devtmpfs /dev
 echo "Nokia N9 Linux 6.6 initramfs starting..."
 ifconfig usb0 192.168.42.1 netmask 255.255.255.0 up 2>/dev/null || true
 
-(while true; do
-    for wd in /dev/watchdog*; do
-        [ -c "$wd" ] && echo X > "$wd" 2>/dev/null || true
-    done
-    sleep 2
-done) &
-
 i=0
 while [ ! -b /dev/mmcblk0p1 ] && [ "$i" -lt 15 ]; do
     sleep 1
@@ -51,13 +44,15 @@ if mount -t vfat -o rw /dev/mmcblk0p1 /mnt/mydocs 2>/dev/null; then
     mkdir -p /mnt/mydocs/linux
     dmesg > /mnt/mydocs/linux/boot.log 2>&1 || true
     sync
-    if [ -f /mnt/mydocs/linux/nokia-n9-rootfs.ext4 ]; then
-        if mount -t ext4 -o loop,rw /mnt/mydocs/linux/nokia-n9-rootfs.ext4 /newroot 2>/dev/null; then
-            mkdir -p /newroot/mnt/mydocs
-            mount --move /mnt/mydocs /newroot/mnt/mydocs 2>/dev/null || true
-            exec switch_root /newroot /sbin/init
+    for img in nokia-n9-debian12-xfce.ext4 nokia-n9-rootfs.ext4; do
+        if [ -f "/mnt/mydocs/linux/$img" ]; then
+            if mount -t ext4 -o loop,rw "/mnt/mydocs/linux/$img" /newroot 2>/dev/null; then
+                mkdir -p /newroot/mnt/mydocs
+                mount --move /mnt/mydocs /newroot/mnt/mydocs 2>/dev/null || true
+                exec switch_root /newroot /sbin/init
+            fi
         fi
-    fi
+    done
 fi
 
 echo "Fallback shell on usb0 (192.168.42.1) and tty0..."

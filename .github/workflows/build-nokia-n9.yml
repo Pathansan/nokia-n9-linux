@@ -40,12 +40,6 @@ jobs:
           mount -t sysfs sysfs /sys
           mount -t devtmpfs devtmpfs /dev
           ifconfig usb0 192.168.42.1 netmask 255.255.255.0 up 2>/dev/null || true
-          (while true; do
-            for wd in /dev/watchdog*; do
-              [ -c "$wd" ] && echo X > "$wd" 2>/dev/null || true
-            done
-            sleep 2
-          done) &
           i=0
           while [ ! -b /dev/mmcblk0p1 ] && [ "$i" -lt 15 ]; do
             sleep 1
