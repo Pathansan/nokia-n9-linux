@@ -1,0 +1,120 @@
+name: Build Nokia N9 Linux
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install cross-compilation & rootfs dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ca-certificates curl wget git xz-utils build-essential \
+            bc bison flex libssl-dev libelf-dev lzop u-boot-tools \
+            device-tree-compiler cpio kmod gcc-arm-linux-gnueabihf \
+            debootstrap qemu-user-static e2fsprogs dosfstools rsync
+
+      - name: Build Linux 6.6 LTS kernel for Nokia N9
+        run: |
+          mkdir -p out
+          git clone --depth 1 --branch linux-6.6.y \
+            https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git linux-src
+          cd linux-src
+          export ARCH=arm
+          export CROSS_COMPILE=arm-linux-gnueabihf-
+          make omap2plus_defconfig
+          ./scripts/config \
+            --enable ARM_APPENDED_DTB \
+            --enable ARM_ATAG_DTB_COMPAT \
+            --enable DEVTMPFS \
+            --enable DEVTMPFS_MOUNT \
+            --enable EXT4_FS \
+            --enable BTRFS_FS \
+            --enable USB_GADGET \
+            --enable USB_MUSB_HDRC \
+            --enable USB_MUSB_OMAP2PLUS \
+            --enable USB_ETH \
+            --enable USB_ETH_RNDIS \
+            --enable USB_G_MULTI \
+            --enable USB_G_NCM
+          make olddefconfig
+          make -j"$(nproc)" zImage modules ti/omap/omap3-n9.dtb
+          cp arch/arm/boot/zImage ../out/zImage
+          cp arch/arm/boot/dts/ti/omap/omap3-n9.dtb ../out/omap3-n9.dtb
+          cat ../out/zImage ../out/omap3-n9.dtb > ../out/zImage-dtb
+          mkdir -p ../out/modules
+          make INSTALL_MOD_PATH=../out/modules modules_install
+          make -s kernelrelease > ../out/kernel.release
+
+      - name: Build Debian 12 (armhf) rootfs
+        run: |
+          sudo bash -c '
+            set -euo pipefail
+            WORK_DIR="$PWD"
+            ROOTFS_DIR="$WORK_DIR/rootfs"
+            OUT_DIR="$WORK_DIR/out"
+            MOD_DIR="$OUT_DIR/modules"
+            KERNEL_VER=$(cat "$OUT_DIR/kernel.release")
+
+            rm -rf "$ROOTFS_DIR"
+            mkdir -p "$ROOTFS_DIR"
+
+            debootstrap --arch=armhf --foreign --variant=minbase \
+              --include=systemd,systemd-sysv,udev,kmod,iproute2,iputils-ping,ifupdown,openssh-server,sudo,nano,ca-certificates,wpasupplicant,wireless-tools,dbus \
+              bookworm "$ROOTFS_DIR" http://deb.debian.org/debian
+
+            cp /usr/bin/qemu-arm-static "$ROOTFS_DIR/usr/bin/"
+            chroot "$ROOTFS_DIR" /debootstrap/debootstrap --second-stage
+
+            echo "nokia-n9" > "$ROOTFS_DIR/etc/hostname"
+            printf "127.0.0.1\tlocalhost\n127.0.1.1\tnokia-n9\n" > "$ROOTFS_DIR/etc/hosts"
+            cat <<EOF > "$ROOTFS_DIR/etc/fstab"
+          proc            /proc           proc    defaults          0       0
+          sysfs           /sys            sysfs   defaults          0       0
+          EOF
+
+            mkdir -p "$ROOTFS_DIR/etc/network/interfaces.d"
+            cat <<EOF > "$ROOTFS_DIR/etc/network/interfaces.d/usb0"
+          allow-hotplug usb0
+          iface usb0 inet static
+              address 192.168.42.1
+              netmask 255.255.255.0
+          EOF
+            echo "g_ether" >> "$ROOTFS_DIR/etc/modules"
+
+            chroot "$ROOTFS_DIR" /bin/bash -c "
+              echo root:n9 | chpasswd
+              useradd -m -s /bin/bash -G sudo n9
+              echo n9:n9 | chpasswd
+              systemctl enable ssh || true
+            "
+
+            mkdir -p "$ROOTFS_DIR/lib/modules"
+            cp -a "$MOD_DIR/lib/modules/$KERNEL_VER" "$ROOTFS_DIR/lib/modules/"
+            depmod -b "$ROOTFS_DIR" "$KERNEL_VER"
+            rm -f "$ROOTFS_DIR/usr/bin/qemu-arm-static"
+
+            tar -C "$ROOTFS_DIR" -czf "$OUT_DIR/nokia-n9-debian-armhf-rootfs.tar.gz" .
+            truncate -s 1536M "$OUT_DIR/nokia-n9-rootfs.ext4"
+            mkfs.ext4 -L "n9-linux" -d "$ROOTFS_DIR" "$OUT_DIR/nokia-n9-rootfs.ext4"
+            gzip -9 "$OUT_DIR/nokia-n9-rootfs.ext4"
+          '
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nokia-n9-linux-build
+          path: |
+            out/zImage
+            out/omap3-n9.dtb
+            out/zImage-dtb
+            out/kernel.release
+            out/nokia-n9-debian-armhf-rootfs.tar.gz
+            out/nokia-n9-rootfs.ext4.gz

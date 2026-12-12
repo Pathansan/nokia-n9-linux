@@ -1,0 +1,7 @@
+linux-src/
+rootfs/
+out/
+*.ext4
+*.tar.gz
+*.dtb
+zImage*
