@@ -23,8 +23,22 @@ export CROSS_COMPILE=arm-linux-gnueabihf-
 echo "Configuring omap2plus_defconfig..."
 make omap2plus_defconfig
 
-# Enable appended DTB, embedded initramfs, built-in watchdogs, display, and USB gadget
+# Trim to OMAP3 only + fast GZIP compression + built-in N9 display, touch, watchdogs, USB
 ./scripts/config \
+    --enable KERNEL_GZIP \
+    --disable KERNEL_LZMA \
+    --disable ARCH_OMAP2 \
+    --disable ARCH_OMAP4 \
+    --disable SOC_OMAP5 \
+    --disable SOC_AM33XX \
+    --disable SOC_AM43XX \
+    --disable SOC_DRA7XX \
+    --disable SOC_TI81XX \
+    --disable PCI \
+    --disable ATA \
+    --disable BTRFS_FS \
+    --disable NFS_FS \
+    --disable SOUND \
     --enable ARM_APPENDED_DTB \
     --enable ARM_ATAG_DTB_COMPAT \
     --enable ARM_ATAG_DTB_COMPAT_CMDLINE_EXTEND \
@@ -33,7 +47,6 @@ make omap2plus_defconfig
     --enable DEVTMPFS \
     --enable DEVTMPFS_MOUNT \
     --enable EXT4_FS \
-    --enable BTRFS_FS \
     --enable MMC_OMAP_HS \
     --enable WATCHDOG \
     --enable WATCHDOG_HANDLE_BOOT_ENABLED \
@@ -44,6 +57,7 @@ make omap2plus_defconfig
     --enable DRM_OMAP \
     --enable DRM_PANEL_DSI_CM \
     --enable FRAMEBUFFER_CONSOLE \
+    --enable TOUCHSCREEN_ATMEL_MXT \
     --enable USB \
     --enable USB_GADGET \
     --enable USB_MUSB_HDRC \

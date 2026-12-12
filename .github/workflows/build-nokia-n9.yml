@@ -83,6 +83,20 @@ jobs:
           export CROSS_COMPILE=arm-linux-gnueabihf-
           make omap2plus_defconfig
           ./scripts/config \
+            --enable KERNEL_GZIP \
+            --disable KERNEL_LZMA \
+            --disable ARCH_OMAP2 \
+            --disable ARCH_OMAP4 \
+            --disable SOC_OMAP5 \
+            --disable SOC_AM33XX \
+            --disable SOC_AM43XX \
+            --disable SOC_DRA7XX \
+            --disable SOC_TI81XX \
+            --disable PCI \
+            --disable ATA \
+            --disable BTRFS_FS \
+            --disable NFS_FS \
+            --disable SOUND \
             --enable ARM_APPENDED_DTB \
             --enable ARM_ATAG_DTB_COMPAT \
             --enable ARM_ATAG_DTB_COMPAT_CMDLINE_EXTEND \
@@ -91,7 +105,6 @@ jobs:
             --enable DEVTMPFS \
             --enable DEVTMPFS_MOUNT \
             --enable EXT4_FS \
-            --enable BTRFS_FS \
             --enable MMC_OMAP_HS \
             --enable WATCHDOG \
             --enable WATCHDOG_HANDLE_BOOT_ENABLED \
@@ -137,8 +150,8 @@ jobs:
             rm -rf "$ROOTFS_DIR"
             mkdir -p "$ROOTFS_DIR"
 
-            debootstrap --arch=armhf --foreign \
-              --include=systemd,systemd-sysv,udev,kmod,iproute2,iputils-ping,ifupdown,openssh-server,sudo,nano,ca-certificates,network-manager,dbus,locales \
+            debootstrap --arch=armhf --foreign --variant=minbase \
+              --include=systemd,systemd-sysv,udev,kmod,iproute2,iputils-ping,ifupdown,openssh-server,sudo,nano,ca-certificates,dbus,locales \
               bookworm "$ROOTFS_DIR" http://deb.debian.org/debian
 
             cp /usr/bin/qemu-arm-static "$ROOTFS_DIR/usr/bin/"
@@ -150,17 +163,28 @@ jobs:
           deb http://deb.debian.org/debian-security bookworm-security main contrib non-free-firmware
           EOF
 
+            printf "#!/bin/sh\nexit 101\n" > "$ROOTFS_DIR/usr/sbin/policy-rc.d"
+            chmod +x "$ROOTFS_DIR/usr/sbin/policy-rc.d"
+            mount -t proc proc "$ROOTFS_DIR/proc"
+            mount -t sysfs sysfs "$ROOTFS_DIR/sys"
+            mount --bind /dev "$ROOTFS_DIR/dev"
+            trap "umount -lf $ROOTFS_DIR/dev $ROOTFS_DIR/sys $ROOTFS_DIR/proc 2>/dev/null || true" EXIT
+
             chroot "$ROOTFS_DIR" /bin/bash -c "
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
               apt-get install -y --no-install-recommends \
                 xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-input-libinput \
                 xfce4 xfce4-terminal lightdm lightdm-gtk-greeter \
-                onboard network-manager-gnome netsurf-gtk \
+                onboard network-manager network-manager-gnome netsurf-gtk \
                 firmware-ti-connectivity wireless-tools wpasupplicant
               apt-get clean
               rm -rf /var/lib/apt/lists/*
             "
+
+            rm -f "$ROOTFS_DIR/usr/sbin/policy-rc.d"
+            umount -lf "$ROOTFS_DIR/dev" "$ROOTFS_DIR/sys" "$ROOTFS_DIR/proc" || true
+            trap - EXIT
 
             echo "nokia-n9" > "$ROOTFS_DIR/etc/hostname"
             printf "127.0.0.1\tlocalhost\n127.0.1.1\tnokia-n9\n" > "$ROOTFS_DIR/etc/hosts"
