@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Onboard Virtual Keyboard
+Comment=Auto-start touch keyboard for Nokia N9
+Exec=onboard --layout=Phone --theme=Nightshade
+Terminal=false
+OnlyShowIn=XFCE;
+X-GNOME-Autostart-enabled=true

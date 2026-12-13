@@ -1,4 +1,4 @@
-name: Build Nokia N9 Linux (Debian 12 XFCE4)
+name: Build Nokia N9 Linux (Debian 12 XFCE4 Mobile)
 
 on:
   push:
@@ -90,7 +90,22 @@ jobs:
             --disable ATA \
             --disable BTRFS_FS \
             --disable NFS_FS \
-            --disable SOUND \
+            --module SOUND \
+            --module SND \
+            --module SND_SOC \
+            --module SND_SOC_OMAP_MCBSP \
+            --module SND_SOC_TWL4030 \
+            --module SND_SOC_TLV320DAC33 \
+            --module SND_SOC_TPA6130A2 \
+            --module BT_HCIUART_NOKIA \
+            --module BATTERY_BQ27XXX \
+            --module BATTERY_BQ27XXX_I2C \
+            --module SENSORS_LIS3_I2C \
+            --module AK8975 \
+            --module LEDS_AS3645A \
+            --module INPUT_TWL4030_VIBRA \
+            --module KEYBOARD_TWL4030 \
+            --module CRYPTO_LZ4 \
             --enable ARM_APPENDED_DTB \
             --enable ARM_ATAG_DTB_COMPAT \
             --enable ARM_ATAG_DTB_COMPAT_CMDLINE_EXTEND \
@@ -131,7 +146,7 @@ jobs:
           make INSTALL_MOD_PATH=../out/modules modules_install
           make -s kernelrelease > ../out/kernel.release
 
-      - name: Build Debian 12 (armhf) XFCE4 Graphical Rootfs
+      - name: Build Debian 12 (armhf) XFCE4 Mobile Graphical Rootfs
         run: |
           sudo bash -c '
             set -euo pipefail
@@ -169,8 +184,11 @@ jobs:
               apt-get update
               apt-get install -y --no-install-recommends \
                 xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-input-libinput \
-                xfce4 xfce4-terminal lightdm lightdm-gtk-greeter \
-                onboard network-manager network-manager-gnome netsurf-gtk \
+                xfce4 xfce4-terminal xfce4-power-manager xfce4-power-manager-plugins \
+                thunar mousepad ristretto lightdm lightdm-gtk-greeter \
+                onboard at-spi2-core adwaita-icon-theme gnome-themes-extra \
+                network-manager network-manager-gnome netsurf-gtk \
+                zram-tools htop curl git alsa-utils bluez \
                 firmware-ti-connectivity wireless-tools wpasupplicant
               apt-get clean
               rm -rf /var/lib/apt/lists/*
@@ -195,29 +213,19 @@ jobs:
               netmask 255.255.255.0
           EOF
 
-            mkdir -p "$ROOTFS_DIR/etc/lightdm/lightdm.conf.d"
-            cat <<EOF > "$ROOTFS_DIR/etc/lightdm/lightdm.conf.d/50-autologin.conf"
-          [Seat:*]
-          autologin-user=n9
-          autologin-user-timeout=0
-          EOF
-
-            mkdir -p "$ROOTFS_DIR/etc/X11/xorg.conf.d"
-            cat <<EOF > "$ROOTFS_DIR/etc/X11/xorg.conf.d/10-fbdev.conf"
-          Section "Device"
-              Identifier "OMAP3 FB"
-              Driver "fbdev"
-              Option "fbdev" "/dev/fb0"
-          EndSection
-          EOF
+            # Apply Nokia N9 mobile XFCE4 overlay
+            cp -a "$WORK_DIR/overlay/." "$ROOTFS_DIR/"
+            chmod +x "$ROOTFS_DIR/usr/local/bin/n9-status"
 
             chroot "$ROOTFS_DIR" /bin/bash -c "
               echo root:n9 | chpasswd
-              useradd -m -s /bin/bash -G sudo,video,input,netdev n9
+              useradd -m -s /bin/bash -G sudo,video,input,netdev,audio,bluetooth n9
               echo n9:n9 | chpasswd
+              chown -R n9:n9 /home/n9
               systemctl enable ssh || true
               systemctl enable lightdm || true
               systemctl enable NetworkManager || true
+              systemctl enable zramswap || true
             "
 
             mkdir -p "$ROOTFS_DIR/lib/modules" "$ROOTFS_DIR/lib/firmware"
@@ -235,7 +243,7 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: nokia-n9-debian12-xfce
+          name: nokia-n9-debian12-xfce-mobile
           path: |
             out/zImage
             out/omap3-n9.dtb
@@ -244,3 +252,4 @@ jobs:
             out/kernel.release
             out/nokia-n9-debian12-xfce-rootfs.tar.gz
             out/nokia-n9-debian12-xfce.ext4.gz
+            configs/ubiboot-debian12.conf

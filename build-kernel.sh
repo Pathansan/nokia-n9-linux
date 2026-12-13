@@ -38,7 +38,22 @@ make omap2plus_defconfig
     --disable ATA \
     --disable BTRFS_FS \
     --disable NFS_FS \
-    --disable SOUND \
+    --module SOUND \
+    --module SND \
+    --module SND_SOC \
+    --module SND_SOC_OMAP_MCBSP \
+    --module SND_SOC_TWL4030 \
+    --module SND_SOC_TLV320DAC33 \
+    --module SND_SOC_TPA6130A2 \
+    --module BT_HCIUART_NOKIA \
+    --module BATTERY_BQ27XXX \
+    --module BATTERY_BQ27XXX_I2C \
+    --module SENSORS_LIS3_I2C \
+    --module AK8975 \
+    --module LEDS_AS3645A \
+    --module INPUT_TWL4030_VIBRA \
+    --module KEYBOARD_TWL4030 \
+    --module CRYPTO_LZ4 \
     --enable ARM_APPENDED_DTB \
     --enable ARM_ATAG_DTB_COMPAT \
     --enable ARM_ATAG_DTB_COMPAT_CMDLINE_EXTEND \
