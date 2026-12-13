@@ -9,7 +9,11 @@ rm -rf "${INITRAMFS_DIR}"
 mkdir -p "${INITRAMFS_DIR}/bin" "${INITRAMFS_DIR}/sbin" \
          "${INITRAMFS_DIR}/proc" "${INITRAMFS_DIR}/sys" \
          "${INITRAMFS_DIR}/dev" "${INITRAMFS_DIR}/mnt/mydocs" \
-         "${INITRAMFS_DIR}/newroot"
+         "${INITRAMFS_DIR}/newroot" "${INITRAMFS_DIR}/lib/firmware"
+
+if [ -f "${WORK_DIR}/firmware/maxtouch.cfg" ]; then
+    cp "${WORK_DIR}/firmware/maxtouch.cfg" "${INITRAMFS_DIR}/lib/firmware/maxtouch.cfg"
+fi
 
 apk --arch armv7 \
     -X https://dl-cdn.alpinelinux.org/alpine/v3.20/main \

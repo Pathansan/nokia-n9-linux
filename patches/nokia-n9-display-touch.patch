@@ -235,3 +235,33 @@ index 6b3f4d664..bd116bf41 100644
  	{ .compatible = "motorola,droid4-panel", &droid4_data },
  	{},
  };
+diff --git a/drivers/watchdog/twl4030_wdt.c b/drivers/watchdog/twl4030_wdt.c
+index 09d17e20f..de00858aa 100644
+--- a/drivers/watchdog/twl4030_wdt.c
++++ b/drivers/watchdog/twl4030_wdt.c
+@@ -60,6 +60,7 @@ static int twl4030_wdt_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+ 	struct watchdog_device *wdt;
++	u8 val_before = 0xff, val_after = 0xff;
+ 
+ 	wdt = devm_kzalloc(dev, sizeof(*wdt), GFP_KERNEL);
+ 	if (!wdt)
+@@ -76,7 +77,17 @@ static int twl4030_wdt_probe(struct platform_device *pdev)
+ 	watchdog_set_nowayout(wdt, nowayout);
+ 	platform_set_drvdata(pdev, wdt);
+ 
++	twl_i2c_read_u8(TWL_MODULE_PM_RECEIVER, &val_before,
++			TWL4030_WATCHDOG_CFG_REG_OFFS);
+ 	twl4030_wdt_stop(wdt);
++	twl_i2c_read_u8(TWL_MODULE_PM_RECEIVER, &val_after,
++			TWL4030_WATCHDOG_CFG_REG_OFFS);
++	dev_info(dev, "TWL4030/TWL5031 watchdog: cfg before=0x%02x after_stop=0x%02x\n",
++		 val_before, val_after);
++	if (val_after != 0) {
++		twl4030_wdt_start(wdt);
++		set_bit(WDOG_HW_RUNNING, &wdt->status);
++	}
+ 
+ 	return devm_watchdog_register_device(dev, wdt);
+ }

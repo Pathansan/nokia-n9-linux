@@ -57,13 +57,15 @@ make omap2plus_defconfig
     --enable ARM_APPENDED_DTB \
     --enable ARM_ATAG_DTB_COMPAT \
     --enable ARM_ATAG_DTB_COMPAT_CMDLINE_EXTEND \
-    --set-str CMDLINE "console=tty0 ignore_loglevel" \
+    --set-str CMDLINE "console=tty0 ignore_loglevel omap_wdt.early_enable=1 omap_wdt.timer_margin=30" \
     --enable CMDLINE_EXTEND \
     --enable DEVTMPFS \
     --enable DEVTMPFS_MOUNT \
     --enable EXT4_FS \
     --enable MMC_OMAP_HS \
     --enable WATCHDOG \
+    --enable WATCHDOG_CORE \
+    --enable WATCHDOG_SYSFS \
     --enable WATCHDOG_HANDLE_BOOT_ENABLED \
     --enable OMAP_WATCHDOG \
     --enable TWL4030_WATCHDOG \

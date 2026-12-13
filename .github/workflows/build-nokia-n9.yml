@@ -24,7 +24,10 @@ jobs:
 
       - name: Build embedded initramfs
         run: |
-          mkdir -p out initramfs/bin initramfs/sbin initramfs/proc initramfs/sys initramfs/dev initramfs/mnt/mydocs initramfs/newroot
+          mkdir -p out initramfs/bin initramfs/sbin initramfs/proc initramfs/sys initramfs/dev initramfs/mnt/mydocs initramfs/newroot initramfs/lib/firmware
+          if [ -f firmware/maxtouch.cfg ]; then
+            cp firmware/maxtouch.cfg initramfs/lib/firmware/maxtouch.cfg
+          fi
           curl -fsSL https://dl-cdn.alpinelinux.org/alpine/v3.20/main/armv7/APKINDEX.tar.gz -o /tmp/idx.tar.gz
           BB_VER=$(tar -xOzf /tmp/idx.tar.gz APKINDEX | awk '/^P:busybox-static$/{f=1} f && /^V:/{print substr($0,3); exit}')
           curl -fsSL "https://dl-cdn.alpinelinux.org/alpine/v3.20/main/armv7/busybox-static-${BB_VER}.apk" -o /tmp/bb.apk
@@ -115,13 +118,15 @@ jobs:
             --enable ARM_APPENDED_DTB \
             --enable ARM_ATAG_DTB_COMPAT \
             --enable ARM_ATAG_DTB_COMPAT_CMDLINE_EXTEND \
-            --set-str CMDLINE "console=tty0 ignore_loglevel" \
+            --set-str CMDLINE "console=tty0 ignore_loglevel omap_wdt.early_enable=1 omap_wdt.timer_margin=30" \
             --enable CMDLINE_EXTEND \
             --enable DEVTMPFS \
             --enable DEVTMPFS_MOUNT \
             --enable EXT4_FS \
             --enable MMC_OMAP_HS \
             --enable WATCHDOG \
+            --enable WATCHDOG_CORE \
+            --enable WATCHDOG_SYSFS \
             --enable WATCHDOG_HANDLE_BOOT_ENABLED \
             --enable OMAP_WATCHDOG \
             --enable TWL4030_WATCHDOG \
