@@ -1,6 +1,11 @@
 linux-src/
 rootfs/
+initramfs/
 out/
+debian12-xfce/
+backup/
+0xFFFF/
+ubiboot/
 *.ext4
 *.tar.gz
 *.dtb

@@ -23,139 +23,10 @@ jobs:
             busybox-static
 
       - name: Build embedded initramfs
-        run: |
-          mkdir -p out initramfs/bin initramfs/sbin initramfs/proc initramfs/sys initramfs/dev initramfs/mnt/mydocs initramfs/newroot initramfs/lib/firmware
-          if [ -f firmware/maxtouch.cfg ]; then
-            cp firmware/maxtouch.cfg initramfs/lib/firmware/maxtouch.cfg
-          fi
-          curl -fsSL https://dl-cdn.alpinelinux.org/alpine/v3.20/main/armv7/APKINDEX.tar.gz -o /tmp/idx.tar.gz
-          BB_VER=$(tar -xOzf /tmp/idx.tar.gz APKINDEX | awk '/^P:busybox-static$/{f=1} f && /^V:/{print substr($0,3); exit}')
-          curl -fsSL "https://dl-cdn.alpinelinux.org/alpine/v3.20/main/armv7/busybox-static-${BB_VER}.apk" -o /tmp/bb.apk
-          tar -xzf /tmp/bb.apk -C /tmp bin/busybox.static 2>/dev/null || true
-          cp /tmp/bin/busybox.static initramfs/bin/busybox
-          chmod +x initramfs/bin/busybox
-          for cmd in sh mount umount mkdir sleep switch_root losetup mdev cat ls echo ifconfig ip telnetd dmesg sync; do
-            ln -sf /bin/busybox "initramfs/bin/${cmd}"
-          done
-          cat <<'EOF' > initramfs/init
-          #!/bin/sh
-          mount -t proc proc /proc
-          mount -t sysfs sysfs /sys
-          mount -t devtmpfs devtmpfs /dev
-          mkdir -p /dev/pts
-          mount -t devpts devpts /dev/pts
-          ifconfig usb0 192.168.42.1 netmask 255.255.255.0 up 2>/dev/null || true
-          MYDOCS_DEV=""
-          i=0
-          while [ -z "$MYDOCS_DEV" ] && [ "$i" -lt 15 ]; do
-            for dev in /dev/mmcblk0p1 /dev/mmcblk1p1 /dev/mmcblk*p1; do
-              if [ -b "$dev" ]; then MYDOCS_DEV="$dev"; break; fi
-            done
-            [ -z "$MYDOCS_DEV" ] && sleep 1
-            i=$((i + 1))
-          done
-          if [ -n "$MYDOCS_DEV" ] && mount -t vfat -o rw "$MYDOCS_DEV" /mnt/mydocs 2>/dev/null; then
-            mkdir -p /mnt/mydocs/linux
-            dmesg > /mnt/mydocs/linux/boot.log 2>&1 || true
-            sync
-            for img in nokia-n9-debian12-xfce.ext4 nokia-n9-rootfs.ext4; do
-              if [ -f "/mnt/mydocs/linux/$img" ]; then
-                if mount -t ext4 -o loop,rw "/mnt/mydocs/linux/$img" /newroot 2>/dev/null; then
-                  mkdir -p /newroot/mnt/mydocs
-                  mount --move /mnt/mydocs /newroot/mnt/mydocs 2>/dev/null || true
-                  exec switch_root /newroot /sbin/init
-                fi
-              fi
-            done
-          fi
-          telnetd -F -l /bin/sh &
-          exec /bin/sh
-          EOF
-          chmod +x initramfs/init
-          (cd initramfs && find . -print0 | cpio --null -ov --format=newc 2>/dev/null > "$PWD/../out/initramfs.cpio")
-          gzip -9 -c out/initramfs.cpio > out/initramfs.cpio.gz
+        run: WORK_DIR="$PWD" ./build-initramfs.sh
 
       - name: Build patched Linux 6.6 LTS kernel for Nokia N9
-        run: |
-          mkdir -p out
-          git clone --depth 1 --branch linux-6.6.y \
-            https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git linux-src
-          cd linux-src
-          git apply ../patches/nokia-n9-display-touch.patch
-          export ARCH=arm
-          export CROSS_COMPILE=arm-linux-gnueabihf-
-          make omap2plus_defconfig
-          ./scripts/config \
-            --enable KERNEL_GZIP \
-            --disable KERNEL_LZMA \
-            --disable ARCH_OMAP2 \
-            --disable ARCH_OMAP4 \
-            --disable SOC_OMAP5 \
-            --disable SOC_AM33XX \
-            --disable SOC_AM43XX \
-            --disable SOC_DRA7XX \
-            --disable SOC_TI81XX \
-            --disable PCI \
-            --disable ATA \
-            --disable BTRFS_FS \
-            --disable NFS_FS \
-            --module SOUND \
-            --module SND \
-            --module SND_SOC \
-            --module SND_SOC_OMAP_MCBSP \
-            --module SND_SOC_TWL4030 \
-            --module SND_SOC_TLV320DAC33 \
-            --module SND_SOC_TPA6130A2 \
-            --module BT_HCIUART_NOKIA \
-            --module BATTERY_BQ27XXX \
-            --module BATTERY_BQ27XXX_I2C \
-            --module SENSORS_LIS3_I2C \
-            --module AK8975 \
-            --module LEDS_AS3645A \
-            --module INPUT_TWL4030_VIBRA \
-            --module KEYBOARD_TWL4030 \
-            --module CRYPTO_LZ4 \
-            --enable ARM_APPENDED_DTB \
-            --enable ARM_ATAG_DTB_COMPAT \
-            --enable ARM_ATAG_DTB_COMPAT_CMDLINE_EXTEND \
-            --set-str CMDLINE "console=tty0 ignore_loglevel omap_wdt.early_enable=1 omap_wdt.timer_margin=30" \
-            --enable CMDLINE_EXTEND \
-            --enable DEVTMPFS \
-            --enable DEVTMPFS_MOUNT \
-            --enable EXT4_FS \
-            --enable MMC_OMAP_HS \
-            --enable WATCHDOG \
-            --enable WATCHDOG_CORE \
-            --enable WATCHDOG_SYSFS \
-            --enable WATCHDOG_HANDLE_BOOT_ENABLED \
-            --enable OMAP_WATCHDOG \
-            --enable TWL4030_WATCHDOG \
-            --enable DRM \
-            --enable DRM_FBDEV_EMULATION \
-            --enable DRM_OMAP \
-            --enable DRM_PANEL_DSI_CM \
-            --enable FRAMEBUFFER_CONSOLE \
-            --enable TOUCHSCREEN_ATMEL_MXT \
-            --enable USB \
-            --enable USB_GADGET \
-            --enable USB_MUSB_HDRC \
-            --enable USB_MUSB_OMAP2PLUS \
-            --enable USB_MUSB_GADGET \
-            --enable TWL4030_USB \
-            --enable NOP_USB_XCEIV \
-            --enable USB_ETH \
-            --enable USB_ETH_RNDIS \
-            --disable USB_G_MULTI \
-            --disable USB_G_NCM \
-            --set-str INITRAMFS_SOURCE "$PWD/../out/initramfs.cpio"
-          make olddefconfig
-          make -j"$(nproc)" zImage modules ti/omap/omap3-n9.dtb
-          cp arch/arm/boot/zImage ../out/zImage
-          cp arch/arm/boot/dts/ti/omap/omap3-n9.dtb ../out/omap3-n9.dtb
-          cat ../out/zImage ../out/omap3-n9.dtb > ../out/zImage-dtb
-          mkdir -p ../out/modules
-          make INSTALL_MOD_PATH=../out/modules modules_install
-          make -s kernelrelease > ../out/kernel.release
+        run: WORK_DIR="$PWD" ./build-kernel.sh
 
       - name: Build Debian 12 (armhf) XFCE4 Mobile Graphical Rootfs
         run: |
@@ -216,15 +87,7 @@ jobs:
           sysfs           /sys            sysfs   defaults          0       0
           EOF
 
-            mkdir -p "$ROOTFS_DIR/etc/network/interfaces.d"
-            cat <<EOF > "$ROOTFS_DIR/etc/network/interfaces.d/usb0"
-          allow-hotplug usb0
-          iface usb0 inet static
-              address 192.168.42.1
-              netmask 255.255.255.0
-          EOF
-
-            # Apply Nokia N9 mobile XFCE4 overlay
+            # Apply Nokia N9 mobile XFCE4 overlay (includes interfaces.d/usb0)
             cp -a "$WORK_DIR/overlay/." "$ROOTFS_DIR/"
             chmod +x "$ROOTFS_DIR/usr/local/bin/n9-status"
 

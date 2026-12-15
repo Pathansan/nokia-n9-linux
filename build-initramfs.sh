@@ -1,12 +1,12 @@
 #!/bin/sh
 set -eu
 
-WORK_DIR="/work"
+WORK_DIR="${WORK_DIR:-/work}"
 INITRAMFS_DIR="${WORK_DIR}/initramfs"
 OUT_DIR="${WORK_DIR}/out"
 
 rm -rf "${INITRAMFS_DIR}"
-mkdir -p "${INITRAMFS_DIR}/bin" "${INITRAMFS_DIR}/sbin" \
+mkdir -p "${OUT_DIR}" "${INITRAMFS_DIR}/bin" "${INITRAMFS_DIR}/sbin" \
          "${INITRAMFS_DIR}/proc" "${INITRAMFS_DIR}/sys" \
          "${INITRAMFS_DIR}/dev" "${INITRAMFS_DIR}/mnt/mydocs" \
          "${INITRAMFS_DIR}/newroot" "${INITRAMFS_DIR}/lib/firmware"
@@ -15,15 +15,24 @@ if [ -f "${WORK_DIR}/firmware/maxtouch.cfg" ]; then
     cp "${WORK_DIR}/firmware/maxtouch.cfg" "${INITRAMFS_DIR}/lib/firmware/maxtouch.cfg"
 fi
 
-apk --arch armv7 \
-    -X https://dl-cdn.alpinelinux.org/alpine/v3.20/main \
-    --root "${WORK_DIR}/tmp-bb" \
-    --initdb --allow-untrusted --no-scripts \
-    add busybox-static >/dev/null
-
-cp "${WORK_DIR}/tmp-bb/bin/busybox.static" "${INITRAMFS_DIR}/bin/busybox"
+if command -v apk >/dev/null 2>&1; then
+    apk --arch armv7 \
+        -X https://dl-cdn.alpinelinux.org/alpine/v3.20/main \
+        --root "${WORK_DIR}/tmp-bb" \
+        --initdb --allow-untrusted --no-scripts \
+        add busybox-static >/dev/null
+    cp "${WORK_DIR}/tmp-bb/bin/busybox.static" "${INITRAMFS_DIR}/bin/busybox"
+    rm -rf "${WORK_DIR}/tmp-bb"
+else
+    TMP_BB=$(mktemp -d)
+    curl -fsSL https://dl-cdn.alpinelinux.org/alpine/v3.20/main/armv7/APKINDEX.tar.gz -o "${TMP_BB}/idx.tar.gz"
+    BB_VER=$(tar -xOzf "${TMP_BB}/idx.tar.gz" APKINDEX | awk '/^P:busybox-static$/{f=1} f && /^V:/{print substr($0,3); exit}')
+    curl -fsSL "https://dl-cdn.alpinelinux.org/alpine/v3.20/main/armv7/busybox-static-${BB_VER}.apk" -o "${TMP_BB}/bb.apk"
+    tar -xzf "${TMP_BB}/bb.apk" -C "${TMP_BB}" bin/busybox.static 2>/dev/null || true
+    cp "${TMP_BB}/bin/busybox.static" "${INITRAMFS_DIR}/bin/busybox"
+    rm -rf "${TMP_BB}"
+fi
 chmod +x "${INITRAMFS_DIR}/bin/busybox"
-rm -rf "${WORK_DIR}/tmp-bb"
 
 for cmd in sh mount umount mkdir sleep switch_root losetup mdev cat ls echo ifconfig ip telnetd dmesg sync; do
     ln -sf /bin/busybox "${INITRAMFS_DIR}/bin/${cmd}"

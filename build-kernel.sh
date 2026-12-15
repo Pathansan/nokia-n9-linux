@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-WORK_DIR="/work"
+WORK_DIR="${WORK_DIR:-/work}"
 SRC_DIR="${WORK_DIR}/linux-src"
 OUT_DIR="${WORK_DIR}/out"
 MOD_DIR="${OUT_DIR}/modules"
+PATCH_FILE="${WORK_DIR}/patches/nokia-n9-display-touch.patch"
 
 mkdir -p "${OUT_DIR}" "${MOD_DIR}"
 
@@ -16,6 +17,15 @@ if [ ! -d "${SRC_DIR}/.git" ]; then
 fi
 
 cd "${SRC_DIR}"
+
+if [ -f "${PATCH_FILE}" ]; then
+    if git apply --reverse --check "${PATCH_FILE}" 2>/dev/null; then
+        echo "Patch already applied: ${PATCH_FILE}"
+    else
+        echo "Applying ${PATCH_FILE}..."
+        git apply "${PATCH_FILE}"
+    fi
+fi
 
 export ARCH=arm
 export CROSS_COMPILE=arm-linux-gnueabihf-
@@ -50,6 +60,7 @@ make omap2plus_defconfig
     --module BATTERY_BQ27XXX_I2C \
     --module SENSORS_LIS3_I2C \
     --module AK8975 \
+    --enable LEDS_CLASS_FLASH \
     --module LEDS_AS3645A \
     --module INPUT_TWL4030_VIBRA \
     --module KEYBOARD_TWL4030 \

@@ -265,3 +265,16 @@ index 09d17e20f..de00858aa 100644
  
  	return devm_watchdog_register_device(dev, wdt);
  }
+diff --git a/sound/soc/codecs/Kconfig b/sound/soc/codecs/Kconfig
+index 6d105a23c..6edd2b57e 100644
+--- a/sound/soc/codecs/Kconfig
++++ b/sound/soc/codecs/Kconfig
+@@ -1918,7 +1918,7 @@ config SND_SOC_TLV320AIC3X_SPI
+ 	select REGMAP_SPI
+ 
+ config SND_SOC_TLV320DAC33
+-	tristate
++	tristate "Texas Instruments TLV320DAC33 audio CODEC"
+ 	depends on I2C
+ 
+ config SND_SOC_TLV320ADCX140

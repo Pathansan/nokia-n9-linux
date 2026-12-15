@@ -14,14 +14,24 @@ if [ ! -f "${DEBIAN_IMG}" ]; then
     exit 1
 fi
 
-# Detect Nokia N9 MyDocs block device (/dev/sda1 in Ubiboot Maintenance Mode, or /dev/sda in Harmattan Mass Storage)
+# Safely detect Nokia N9 MyDocs VFAT block device (Harmattan Mass Storage 0421:0518 or Ubiboot USB Gadget)
 DEV=""
-if [ -b /dev/sda1 ]; then
-    DEV="/dev/sda1"
-elif [ -b /dev/sda ] && [ "$(lsblk -bno SIZE /dev/sda)" -gt 0 ]; then
-    DEV="/dev/sda"
-else
-    echo "ERROR: Nokia N9 MyDocs block device not exposed (connect in Mass Storage or Ubiboot Maintenance Mode)." >&2
+for candidate in /dev/sd[a-z]1 /dev/sd[a-z]; do
+    [ -b "${candidate}" ] || continue
+    SIZE=$(lsblk -dnbo SIZE "${candidate}" 2>/dev/null || echo 0)
+    [ "${SIZE:-0}" -gt 0 ] || continue
+    FSTYPE=$(lsblk -dno FSTYPE "${candidate}" 2>/dev/null || true)
+    [ "${FSTYPE}" = "vfat" ] || continue
+    UDEV_INFO=$(udevadm info --query=property --name="${candidate}" 2>/dev/null || true)
+    if echo "${UDEV_INFO}" | grep -Eq '^ID_VENDOR_ID=(0421|0525)$|^ID_MODEL=.*(N9|Nokia|File-Stor_Gadget)'; then
+        DEV="${candidate}"
+        break
+    fi
+done
+
+if [ -z "${DEV}" ]; then
+    echo "ERROR: Nokia N9 MyDocs VFAT device not found (expected USB vendor 0421/0525 with vfat filesystem)." >&2
+    echo "Connect the N9 in Mass Storage or Ubiboot Maintenance Mode and retry." >&2
     exit 1
 fi
 
