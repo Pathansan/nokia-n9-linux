@@ -67,7 +67,7 @@ if [ -n "$MYDOCS_DEV" ] && mount -t vfat -o rw "$MYDOCS_DEV" /mnt/mydocs 2>/dev/
     mkdir -p /mnt/mydocs/linux
     dmesg > /mnt/mydocs/linux/boot.log 2>&1 || true
     sync
-    for img in nokia-n9-debian12-xfce.ext4 nokia-n9-rootfs.ext4; do
+    for img in nokia-n9-debian12-phosh.ext4 nokia-n9-debian12-xfce.ext4 nokia-n9-rootfs.ext4; do
         if [ -f "/mnt/mydocs/linux/$img" ]; then
             echo "Mounting /mnt/mydocs/linux/$img..."
             if mount -t ext4 -o loop,rw "/mnt/mydocs/linux/$img" /newroot 2>/dev/null; then

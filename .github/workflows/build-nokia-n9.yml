@@ -28,7 +28,7 @@ jobs:
       - name: Build patched Linux 6.6 LTS kernel for Nokia N9
         run: WORK_DIR="$PWD" ./build-kernel.sh
 
-      - name: Build Debian 12 (armhf) XFCE4 Mobile Graphical Rootfs
+      - name: Build Debian 12 (armhf) Phosh Mobile Rootfs
         run: |
           sudo bash -c '
             set -euo pipefail
@@ -65,11 +65,10 @@ jobs:
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
               apt-get install -y --no-install-recommends \
-                xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-input-libinput \
-                xfce4 xfce4-terminal xfce4-power-manager xfce4-power-manager-plugins \
-                thunar mousepad ristretto lightdm lightdm-gtk-greeter \
-                onboard at-spi2-core adwaita-icon-theme gnome-themes-extra \
-                network-manager network-manager-gnome netsurf-gtk \
+                phosh-core phoc squeekboard gnome-console \
+                thunar mousepad ristretto \
+                adwaita-icon-theme fonts-dejavu-core \
+                network-manager netsurf-gtk \
                 zram-tools htop curl git alsa-utils bluez \
                 firmware-ti-connectivity wireless-tools wpasupplicant
               apt-get clean
@@ -87,7 +86,7 @@ jobs:
           sysfs           /sys            sysfs   defaults          0       0
           EOF
 
-            # Apply Nokia N9 mobile XFCE4 overlay (includes interfaces.d/usb0)
+            # Apply Nokia N9 mobile Phosh overlay (includes interfaces.d/usb0)
             cp -a "$WORK_DIR/overlay/." "$ROOTFS_DIR/"
             chmod +x "$ROOTFS_DIR/usr/local/bin/n9-status"
 
@@ -97,7 +96,7 @@ jobs:
               echo n9:n9 | chpasswd
               chown -R n9:n9 /home/n9
               systemctl enable ssh || true
-              systemctl enable lightdm || true
+              systemctl enable phosh || true
               systemctl enable NetworkManager || true
               systemctl enable zramswap || true
             "
@@ -108,22 +107,22 @@ jobs:
             depmod -b "$ROOTFS_DIR" "$KERNEL_VER"
             rm -f "$ROOTFS_DIR/usr/bin/qemu-arm-static"
 
-            tar -C "$ROOTFS_DIR" -czf "$OUT_DIR/nokia-n9-debian12-xfce-rootfs.tar.gz" .
-            truncate -s 2560M "$OUT_DIR/nokia-n9-debian12-xfce.ext4"
-            mkfs.ext4 -L "n9-debian12" -d "$ROOTFS_DIR" "$OUT_DIR/nokia-n9-debian12-xfce.ext4"
-            gzip -9 "$OUT_DIR/nokia-n9-debian12-xfce.ext4"
+            tar -C "$ROOTFS_DIR" -czf "$OUT_DIR/nokia-n9-debian12-phosh-rootfs.tar.gz" .
+            truncate -s 2560M "$OUT_DIR/nokia-n9-debian12-phosh.ext4"
+            mkfs.ext4 -L "n9-debian12" -d "$ROOTFS_DIR" "$OUT_DIR/nokia-n9-debian12-phosh.ext4"
+            gzip -9 "$OUT_DIR/nokia-n9-debian12-phosh.ext4"
           '
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: nokia-n9-debian12-xfce-mobile
+          name: nokia-n9-debian12-phosh-mobile
           path: |
             out/zImage
             out/omap3-n9.dtb
             out/zImage-dtb
             out/initramfs.cpio.gz
             out/kernel.release
-            out/nokia-n9-debian12-xfce-rootfs.tar.gz
-            out/nokia-n9-debian12-xfce.ext4.gz
+            out/nokia-n9-debian12-phosh-rootfs.tar.gz
+            out/nokia-n9-debian12-phosh.ext4.gz
             configs/ubiboot-debian12.conf

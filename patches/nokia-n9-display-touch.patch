@@ -80,10 +80,10 @@ index a3cf3f443..1b614e51e 100644
 +	};
 +};
 diff --git a/arch/arm/boot/dts/ti/omap/omap3-n950-n9.dtsi b/arch/arm/boot/dts/ti/omap/omap3-n950-n9.dtsi
-index aa4fcdbed..bc2554825 100644
+index aa4fcdbed..c58f6ae26 100644
 --- a/arch/arm/boot/dts/ti/omap/omap3-n950-n9.dtsi
 +++ b/arch/arm/boot/dts/ti/omap/omap3-n950-n9.dtsi
-@@ -130,6 +130,12 @@ OMAP3_CORE1_IOPAD(0x2178, PIN_OUTPUT | MUX_MODE0)		/* uart2_tx */
+@@ -130,6 +130,21 @@ OMAP3_CORE1_IOPAD(0x2178, PIN_OUTPUT | MUX_MODE0)		/* uart2_tx */
  			OMAP3_CORE1_IOPAD(0x217a, PIN_INPUT | MUX_MODE0)		/* uart2_rx */
  		>;
  	};
@@ -93,10 +93,19 @@ index aa4fcdbed..bc2554825 100644
 +			OMAP3_CORE1_IOPAD(0x20f2, PIN_OUTPUT | MUX_MODE4)	/* dss_data11.gpio_81 -> TRESX */
 +		>;
 +	};
++
++	mcspi4_pins: mcspi4-pins {
++		pinctrl-single,pins = <
++			OMAP3_CORE1_IOPAD(0x218c, PIN_INPUT_PULLDOWN | MUX_MODE1) /* mcspi4_clk */
++			OMAP3_CORE1_IOPAD(0x2192, PIN_INPUT_PULLDOWN | MUX_MODE1) /* mcspi4_somi */
++			OMAP3_CORE1_IOPAD(0x2190, PIN_OUTPUT | MUX_MODE1)         /* mcspi4_simo */
++			OMAP3_CORE1_IOPAD(0x2196, PIN_OUTPUT | MUX_MODE1)         /* mcspi4_cs0 */
++		>;
++	};
  };
  
  &omap3_pmx_core2 {
-@@ -188,6 +194,7 @@ &vaux1 {
+@@ -188,6 +203,7 @@ &vaux1 {
  	regulator-name = "vaux1";
  	regulator-min-microvolt = <2800000>;
  	regulator-max-microvolt = <2800000>;
@@ -104,7 +113,7 @@ index aa4fcdbed..bc2554825 100644
  };
  
  /* CSI-2 receiver */
-@@ -250,6 +257,7 @@ &vio {
+@@ -250,6 +266,7 @@ &vio {
  	regulator-name = "vio";
  	regulator-min-microvolt = <1800000>;
  	regulator-max-microvolt = <1800000>;
@@ -112,7 +121,7 @@ index aa4fcdbed..bc2554825 100644
  };
  
  &i2c2 {
-@@ -272,6 +280,18 @@ as3645a_indicator: indicator@1 {
+@@ -272,6 +289,36 @@ as3645a_indicator: indicator@1 {
  			led-max-microamp = <10000>;
  		};
  	};
@@ -128,9 +137,54 @@ index aa4fcdbed..bc2554825 100644
 +		interrupts = <29 IRQ_TYPE_EDGE_FALLING>; /* gpio_61 */
 +		reset-gpios = <&gpio3 17 GPIO_ACTIVE_LOW>; /* gpio_81 */
 +	};
++
++	bq27521: battery@55 {
++		compatible = "ti,bq27521";
++		reg = <0x55>;
++		power-supplies = <&bq24156>;
++	};
++
++	bq24156: charger@6b {
++		compatible = "ti,bq24156";
++		reg = <0x6b>;
++
++		ti,current-limit = <500>;
++		ti,weak-battery-voltage = <3400>;
++		ti,battery-regulation-voltage = <4200>;
++		ti,charge-current = <550>;
++		ti,termination-current = <50>;
++		ti,resistor-sense = <68>;
++	};
  };
  
  &i2c3 {
+@@ -341,6 +388,26 @@ &mmc3 {
+ 	status = "disabled";
+ };
+ 
++&mcspi4 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&mcspi4_pins>;
++
++	wlcore: wlcore@0 {
++		compatible = "ti,wl1273";
++		reg = <0>;
++		spi-max-frequency = <48000000>;
++
++		pinctrl-names = "default";
++		pinctrl-0 = <&wlan_pins>;
++
++		vwlan-supply = <&vwlan_fixed>;
++		ref-clock-frequency = <38400000>;
++
++		interrupt-parent = <&gpio2>;
++		interrupts = <10 IRQ_TYPE_EDGE_RISING>; /* gpio 42 */
++	};
++};
++
+ /* RNG not directly accessible on N950/N9. */
+ &rng_target {
+ 	status = "disabled";
 diff --git a/drivers/gpu/drm/omapdrm/dss/dispc.c b/drivers/gpu/drm/omapdrm/dss/dispc.c
 index c26aab493..33226c7b2 100644
 --- a/drivers/gpu/drm/omapdrm/dss/dispc.c
@@ -202,14 +256,14 @@ index 13790d3ac..e90c06ffb 100644
  	/*
  	 * Wait for completion of the page flips to ensure that old buffers
 diff --git a/drivers/gpu/drm/panel/panel-dsi-cm.c b/drivers/gpu/drm/panel/panel-dsi-cm.c
-index 6b3f4d664..bd116bf41 100644
+index 6b3f4d664..7d7e6c157 100644
 --- a/drivers/gpu/drm/panel/panel-dsi-cm.c
 +++ b/drivers/gpu/drm/panel/panel-dsi-cm.c
 @@ -536,6 +536,7 @@ static int dsicm_probe(struct mipi_dsi_device *dsi)
  	if (ddata->use_dsi_backlight) {
  		struct backlight_properties props = { 0 };
  		props.max_brightness = 255;
-+		props.brightness = 255;
++		props.brightness = 120;
  		props.type = BACKLIGHT_RAW;
  
  		bldev = devm_backlight_device_register(dev, dev_name(dev),

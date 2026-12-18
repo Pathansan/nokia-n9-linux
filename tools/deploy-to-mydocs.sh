@@ -35,9 +35,14 @@ if [ -z "${DEV}" ]; then
     exit 1
 fi
 
-MNT=$(lsblk -no MOUNTPOINT "${DEV}" 2>/dev/null || true)
+MNT=$(lsblk -dno MOUNTPOINT "${DEV}" 2>/dev/null || true)
 if [ -z "${MNT}" ]; then
-    MNT=$(udisksctl mount -b "${DEV}" 2>&1 | sed -n 's/.*at \(.*\)\./\1/p')
+    udisksctl mount -b "${DEV}"
+    MNT=$(lsblk -dno MOUNTPOINT "${DEV}" 2>/dev/null || true)
+fi
+if [ -z "${MNT}" ] || [ ! -d "${MNT}" ]; then
+    echo "ERROR: Failed to resolve mountpoint for ${DEV}" >&2
+    exit 1
 fi
 echo "Deploying to ${DEV} mounted at ${MNT}..."
 
