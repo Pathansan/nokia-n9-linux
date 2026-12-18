@@ -3,6 +3,7 @@ rootfs/
 initramfs/
 out/
 debian12-xfce/
+debian12-phosh/
 backup/
 0xFFFF/
 ubiboot/

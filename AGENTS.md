@@ -22,9 +22,10 @@ Guide for AI agents working in this repository.
   - `mmcblk1p2`: Harmattan stock rootfs (4 GiB)
   - `mmcblk1p3`: Harmattan `/home` (2 GiB)
 - **USB Gadget:** `g_ether` (`0525:a4a2`, CDC Ethernet ECM), static `192.168.42.1/24` on `usb0` (marked unmanaged in `overlay/etc/NetworkManager/conf.d/10-unmanaged-usb0.conf` so NetworkManager does not drop it).
-- **Physical side buttons note:** On this user's N9, the side button domes are worn/flattened and MeeGo's UI can crash-loop; **do not rely on physical buttons alone**.
-  - To catch NOLO (`0421:0105` or `0421:0106`) without unplugging or missing the short window, poll `/sys/bus/usb/devices/*/idProduct` every 50ms and ignore `0421:0518` (Mass Storage).
-  - Always safely `udisksctl unmount -b /dev/sda` after copying files to `MyDocs` before rebooting.
+- **Physical side buttons note:** Verified in stock Harmattan `/proc/interrupts` that neither `twl4030_pwrbutton` nor `twl4030_keypad` increments on press (likely side-button flex/domes); **do not rely on physical buttons or Harmattan Mass Storage (`0421:0518`)**.
+  - **Hands-free workflow:** Once Linux 6.6 is running, deploy all kernel/rootfs updates **over SSH (`192.168.42.1`)** directly to `/mnt/mydocs/linux/`, arm the 50 ms NOLO poller, and run `sudo reboot` over SSH. This catches `0421:0106` → `0421:0105` completely hands-free!
+  - **Clearing NOLO R&D flags:** In `0xFFFF/src/main.c`, passing `-F` forces R&D mode ON in the same invocation. Always use two separate invocations (`0xFFFF -F ""` then `0xFFFF -R 0`, as in `tools/disable-rd-mode.sh`). Both `R&D flags` (empty) and `R&D mode: disabled` were verified clean on this device.
+  - To catch NOLO (`0421:0105` or `0421:0106`) without missing the short window, poll `/sys/bus/usb/devices/*/idProduct` every 50ms and ignore `0421:0518` (Mass Storage).
 
 ## 3. NOLO RAM-Boot Requirements (`0xFFFF`)
 
@@ -57,4 +58,18 @@ NOLO (`2.3.6`) boots unsigned `out/zImage-dtb` with `R&D mode: disabled` **only 
 
 - `omap_wdt` (`wdt@48314000`, 60s default) only activates the kernel's background auto-pinger (`WDOG_HW_RUNNING` via `CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y`) if `early_enable=1` is passed.
 - With `omap_wdt.early_enable=1 omap_wdt.timer_margin=30` in `CONFIG_CMDLINE`, `WATCHDOG_HANDLE_BOOT_ENABLED=y` keeps `omap_wdt` fed in kernel space indefinitely, and `overlay/etc/systemd/system.conf.d/10-watchdog.conf` (`RuntimeWatchdogSec=off`) prevents `systemd` from opening `/dev/watchdog0` and fighting it.
-- `twl4030_wdt` stops the TWL5031 PMIC watchdog on probe and logs `cfg before=... after_stop=...`, falling back to `WDOG_HW_RUNNING` auto-ping if hardware keeps it active.
+- `twl4030_wdt` stops the TWL5031 PMIC watchdog on probe and logs `cfg before=... after_stop=...`, falling back to `WDOG_HW_RUNNING` auto-ping if hardware keeps it active. Verified live: `cfg before=0x1c after_stop=0x1c` -> `WDOG_HW_RUNNING` engaged, uptime >45 min stable.
+
+## 7. Current Live Status & Next Steps (Handoff Notes)
+
+- **Verified working on hardware (`Linux 6.6.165-dirty`):**
+  - Hands-free SSH `sudo reboot` -> NOLO (`0421:0106` -> `0421:0105`) -> RAM-boot (`debian12-phosh/zImage-dtb`).
+  - Watchdogs (`omap_wdt` + `twl4030_wdt`) stable past 45+ minutes.
+  - Display (`omapdrm` / `nokia,pyrenees` `480x854`, boot brightness `120/255`) and Atmel maXTouch (`maxtouch.cfg` applied -> native `X479Y853`, no rotation hack needed).
+  - I2C-1 (`&i2c2`) devices verified live: `0x55` (`bq27521` fuel gauge, live `voltage_now`), `0x6b` (`bq24156` USB charger), `0x19` (`tlv320dac33`), `0x60` (`tpa6130a2`), `0x39` (`apds990x`).
+  - `&mcspi4` (`ti,wl1273`) probes cleanly (`wl1271_spi spi3.0: selected chip family is wl127x`).
+  - **Debian 12 Phosh Mobile** (`nokia-n9-debian12-phosh.ext4`, `phosh-core` + `phoc` with `WLR_RENDERER=pixman`, `scale = 1.5`, `squeekboard`, `ti1273.bin` injected) is deployed on `MyDocs/linux/` and `phosh.service` runs (~95 MiB RAM).
+- **Open items to finish next:**
+  1. **Phosh display refresh / blank screen:** `phoc` (`WLR_RENDERER=pixman`) + `phosh` run cleanly with `dpms=On`, `brightness=120`, `Output 'DSI-1' added 48mm x 87mm`, yet screen looked off to the user—check (a) `upower.service` 50s D-Bus timeout in `journalctl -b`, (b) whether `omapdrm` DSI command-mode panel (`panel-dsi-cm`) needs `DRM_IOCTL_MODE_DIRTYFB` / atomic flush with `phoc` pixman renderer, and (c) `squeekboard` OSK D-Bus activation (`sm.puri.OSK0`).
+  2. **USB charging (`bq24156-0`):** Driver registers at `/sys/class/power_supply/bq24156-0`, but reports `status=Not charging` even after `echo host > mode`. Inspect `bq24156-0` I2C registers (`registers` sysfs attr) and `twl4030_usb` / `bq2415x` charge-enable (`CE` bit / `stat`) so the N9 actively charges over USB while running Linux.
+  3. **Wi-Fi (`wlan0`) & Bluetooth (`hci0`):** `wl1271_spi` selects `wl127x`, but `wlan0` did not appear yet (verify `wl12xx` probe + `ti-connectivity/wl127x-fw-5-sr.bin` / `wl1271-nvs.bin`). Bluetooth `hci0` uploaded `ti1273.bin` (39 KB) then hit `Opcode 0x1003 failed: -110` (check `ti1273_le.bin` vs `ti1273.bin` or `hci_nokia` baudrate/wakeup GPIO).
