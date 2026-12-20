@@ -285,7 +285,7 @@ Also open: the on-screen keyboard covers GNOME Calculator's keys.
 
 Why the gauge read too high while charging: the driver patch moved the percentage 10-50 % of the way to a voltage-based
 guess at every reading (about every 5 s). The guess takes off the drop over an assumed 200 mOhm; if the real value is higher, a
-charge current makes it read high, a load makes it read low. In the simulation 450 mOhm gives 20-27 points too much while
+charge current makes it read high, a load makes it read low. In the simulation 350-450 mOhm gives 20-27 points too much while
 charging, like the 57 % / 31 % seen on the phone (so the real resistance may be near that; not measured).
 
 Now (`bq27xxx_ocv_step` in `patches/nokia-n9-display-touch.patch`): the measured current is counted against the battery's 1450 mAh.
@@ -305,3 +305,13 @@ tree and config of the running kernel:
 3. Resistance: note `voltage_now` and `current_now` while charging and again about a minute after unplugging;
    R = voltage difference / current difference (uV / uA = Ohm). Try it in `/sys/module/bq27xxx_battery/parameters/ocv_resistance_mohm`, then make it the default.
 4. Use it down to about 5 %: the low-battery warning must come in time, and the phone must not switch off early.
+
+### What is left, by what it needs (2026-12-20)
+
+- **The phone:** the battery test above; first Wi-Fi joins after a restart (about 1.5 min, cause unknown: `wpa_cli` and `dmesg` logs of the
+  first two minutes); screen-off power use (CPU stays in C1); start by charger without a computer; always-on display "off"; how long the
+  `n9-xdrv-trial` restart takes; whether `hildon-update-category-database` (22 s per Store install) can be skipped.
+- **A computer with about 9 GB of free memory (shell build) and the phone:** keyboard over GNOME Calculator's keys (`main.slint` already
+  shrinks the app area by the keyboard's height, so probably the app has a larger minimum height: check that first); first opening of Settings (0.6 s).
+- **The owner's decision:** update button (where updates come from), Android trial, 1 GHz clock trial, merging branch `cheip-n9` into `main`
+  (GitHub Actions only builds `main`, so nothing since 2026-12-18 has been built there).
