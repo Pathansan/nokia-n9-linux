@@ -119,3 +119,5 @@ i-slint-renderer-skia = { path = "vendor/i-slint-renderer-skia-1.19.1" }
 smithay = { path = "vendor/smithay-0.7.0" }
 # N9: the GL renderer with one small program per kind of draw (PowerVR SGX530)
 femtovg = { path = "vendor/femtovg-0.28.0" }
+# N9: one finger move per frame
+i-slint-backend-winit = { path = "vendor/i-slint-backend-winit-1.19.1" }

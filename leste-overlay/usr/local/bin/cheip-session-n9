@@ -18,6 +18,7 @@ while [ $fails -lt 3 ]; do
 	# The omap X driver can leave the panel on a buffer nobody draws to any more once a full-screen GL window goes
 	# away (the picture freezes, touches still work): setting the mode afresh joins the two again
 	xrandr --output DSI-1 --off 2>/dev/null; xrandr --output DSI-1 --auto 2>/dev/null
+	: > "$XDG_RUNTIME_DIR/n9-mode-reset"  # n9-rotate: turn picture and touch together again
 	t0=$(cut -d. -f1 /proc/uptime)
 	/usr/local/bin/cheip-shell >"$XDG_RUNTIME_DIR/cheip-shell.log" 2>&1
 	cp "$XDG_RUNTIME_DIR/cheip-shell.log" "$XDG_RUNTIME_DIR/cheip-shell.last.log" 2>/dev/null

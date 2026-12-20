@@ -19,7 +19,7 @@ export component Wallpaper inherits Rectangle {
     }
     // what is left of the veil: both together darken by `dim`
     property <float> veil: root.use-fitted ? max(0, 1 - (1 - root.dim) / (1 - root.baked)) : root.dim;
-    if root.veil > 0.002 || veil-layer-used: Rectangle { background: #000000.with-alpha(root.veil); animate background { duration: Theme.slow; } }
+    if !Style.amoled && (root.veil > 0.002 || veil-layer-used): Rectangle { background: #000000.with-alpha(root.veil); animate background { duration: Theme.slow; } }
     property <bool> veil-layer-used: false;
     changed veil => { root.veil-layer-used = true; }
 }
@@ -784,7 +784,14 @@ export component HomeScreen inherits Rectangle {
     property <length> base-icon: (root.land ? (root.pcols == 2 ? 62px : root.pcols == 3 ? 56px : 50px) : root.cols == 2 ? 84px : root.cols == 3 ? 66px : 56px) * (Style.icon-size == 0 ? 0.9 : Style.icon-size == 2 ? 1.1 : 1);
     // the icon shrinks to fit its cell (rows chosen in Settings on a small
     // screen): icon, label and gaps always whole, nothing cut
-    property <length> icon: max(28px, min(root.base-icon, root.row-step - (Style.labels ? 34px : 16px), root.col-w - 20px));
+    // Written only when it changes: the space for the rows follows the keyboard,
+    // which follows the open app, so as a plain binding the size was dirty (with
+    // the same value) at each app opening, and all icon pictures were drawn again:
+    // one frame of 160 to 400 ms on the N9
+    property <length> icon-now: max(28px, min(root.base-icon, root.row-step - (Style.labels ? 34px : 16px), root.col-w - 20px));
+    property <length> icon: 56px;
+    init => { root.icon = root.icon-now; }
+    changed icon-now => { root.icon = root.icon-now; }
     // the dock keeps phone-sized icons whatever the grid: in 2 big columns
     // its four icons spilled out of the pill
     property <length> dicon: min((root.land ? 44px : 56px) * (Style.icon-size == 0 ? 0.9 : Style.icon-size == 2 ? 1.1 : 1), 64px);

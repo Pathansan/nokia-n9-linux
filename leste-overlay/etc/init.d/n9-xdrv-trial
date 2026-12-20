@@ -1,0 +1,41 @@
+#!/sbin/openrc-run
+description="Put the saved X driver back if a new one on trial does not work"
+# A new X driver gets one start. If Xorg and the shell are not up within 2 minutes the saved
+# driver is put back and the phone restarts itself (its power key is dead). Unless that start was
+# confirmed (marker removed), the next start puts the saved driver back as well.
+M=/var/lib/n9-xdrv-trial; D=/usr/lib/xorg/modules
+
+depend() { after bootmisc; before xorg; }
+
+revert() {
+	for f in drivers/omap_drv.so omap_pvr_drv.so; do
+		[ -s $D/$f.orig ] && cp -p $D/$f.orig $D/$f.tmp && mv $D/$f.tmp $D/$f
+	done
+	echo "$(date) $1" > /var/lib/n9-xdrv-reverted; rm -f $M; sync
+}
+
+guard() {
+	ok=0; i=0
+	while [ $i -lt 24 ]; do
+		sleep 5; i=$((i+1))
+		if pidof Xorg >/dev/null && pidof cheip-shell >/dev/null; then ok=$((ok+1)); else ok=0; fi
+		[ $ok -ge 4 ] && return 0
+	done
+	cp /home/user/.local/share/xorg/Xorg.0.log /var/log/n9-xdrv-failed.log 2>/dev/null
+	revert "no picture"
+	# not "reboot": that would wait for the start scripts, which are stuck behind xorg
+	echo s > /proc/sysrq-trigger; sleep 2; echo u > /proc/sysrq-trigger; sleep 2
+	echo b > /proc/sysrq-trigger
+}
+
+start() {
+	[ -e $M ] || return 0
+	ebegin "X driver on trial: $(cat $M)"
+	if [ "$(cat $M)" = new ]; then
+		echo started > $M; sync
+		guard >/dev/null 2>&1 </dev/null &
+	else
+		revert "not confirmed"
+	fi
+	eend 0
+}

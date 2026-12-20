@@ -1,0 +1,62 @@
+diff --git a/src/omap_dri2.c b/src/omap_dri2.c
+index 79659ce..f73c723 100644
+--- a/src/omap_dri2.c
++++ b/src/omap_dri2.c
+@@ -459,6 +459,15 @@ OMAPDRI2SwapDispatch(DrawablePtr pDraw, OMAPDRISwapCmd *cmd)
+ 		exchangebufs(pDraw, cmd->pSrcBuffer, cmd->pDstBuffer);
+ 	}
+ 
++	/* The flipped buffer is the one the CRTC scans out from now on.  Without
++	 * this, whatever draws after the last flip never reaches a manually
++	 * updated panel: nothing flushes it (frozen picture).
++	 */
++	if (cmd->type == DRI2_FLIP_COMPLETE) {
++		OMAPPTR(pScrn)->scanout = OMAPPixmapBo(
++				draw2pix(dri2draw(pDraw, cmd->pDstBuffer)));
++	}
++
+ 	/* for exchange/blit, there is no page_flip event to wait for:
+ 	 */
+ 	if (cmd->type != DRI2_FLIP_COMPLETE) {
+diff --git a/src/omap_exa_pvr.c b/src/omap_exa_pvr.c
+index 9cd49ba..71e4884 100644
+--- a/src/omap_exa_pvr.c
++++ b/src/omap_exa_pvr.c
+@@ -232,8 +232,13 @@ sgxMapRemove(ScreenPtr pScreen, PVRPtr pPVR, PrivPixmapPtr pvrPixmapPriv)
+ 	if (!pvrPixmapPriv->meminfo.hPrivateData)
+ 		return;
+ 
++	/* not on the list: it is (or was) the scanout buffer */
++	if (xorg_list_is_empty(&pvrPixmapPriv->map))
++		return;
++
+ 	pPVR->map_count--;
+ 	xorg_list_del(&pvrPixmapPriv->map);
++	xorg_list_init(&pvrPixmapPriv->map);
+ 
+ 	DEBUG_MSG("Mappings entry %p removed, list size %lu",
+ 		  pvrPixmapPriv, pPVR->map_count);
+@@ -314,9 +319,11 @@ sgxMapPixmapBo(ScreenPtr pScreen, OMAPPixmapPrivPtr pixmapPriv)
+ 	 * We have to keep a pointer, as otherwise we cannot unmap in
+ 	 * CloseScreen. Also, never add scanout mappings to the list.
+ 	 */
+-	if (pixmapPriv->bo == pOMAP->scanout)
++	if (pixmapPriv->bo == pOMAP->scanout) {
++		/* a page flip can have turned a back buffer into the scanout */
++		sgxMapRemove(pScreen, pPVR, pvrPixmapPriv);
+ 		pPVR->scanout_priv = pixmapPriv->priv;
+-	else
++	} else
+ 		sgxMapMarkUsed(pPVR, pvrPixmapPriv);
+ 
+ 	return pvrPixmapPriv;
+@@ -332,8 +339,7 @@ sgxUnmapPixmapBo(ScreenPtr pScreen, OMAPPixmapPrivPtr pixmapPriv)
+ 	if (pvrPixmapPriv) {
+ 		if (pPVR->scanout_priv == pvrPixmapPriv)
+ 			pPVR->scanout_priv = NULL;
+-		else
+-			sgxMapRemove(pScreen, pPVR, pvrPixmapPriv);
++		sgxMapRemove(pScreen, pPVR, pvrPixmapPriv);
+ 
+ 		if (pvrPixmapPriv->meminfo.hPrivateData)
+ 			PVRUnMapBo(pScreen, pPVR->srv, &pvrPixmapPriv->meminfo);

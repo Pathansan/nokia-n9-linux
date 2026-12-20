@@ -1,0 +1,3 @@
+# Logging in must not depend on the screen: Leste's xorg script waits for ever when Xorg dies,
+# and everything after it (sshd included) then never starts.
+rc_before="xorg"

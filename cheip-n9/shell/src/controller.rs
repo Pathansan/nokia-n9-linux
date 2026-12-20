@@ -7,7 +7,7 @@ use crate::system as sys;
 use crate::update;
 use crate::*;
 use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, Timelike};
-use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -2174,8 +2174,53 @@ pub fn push_apps(ui: &AppWindow, st: &State) {
         .collect::<Vec<_>>();
     let g = ui.global::<Shell>();
     g.set_dock_full(dock.len() >= crate::store::DOCK_MAX);
-    g.set_apps(model(grid));
-    g.set_dock(model(dock));
+    if let Some(m) = update_rows(g.get_apps(), grid) {
+        g.set_apps(m);
+    }
+    if let Some(m) = update_rows(g.get_dock(), dock) {
+        g.set_dock(m);
+    }
+}
+
+/// Same apps in the same places: change only the rows that differ and keep the
+/// model (None). A new model makes every icon again, and with it every cached
+/// icon picture: on the N9 (SGX530) that was the pause when an app opened,
+/// only to show the small "running" mark below one icon.
+fn update_rows(old: ModelRc<AppEntry>, new: Vec<AppEntry>) -> Option<ModelRc<AppEntry>> {
+    let same_apps = old.as_any().downcast_ref::<VecModel<AppEntry>>().is_some()
+        && old.row_count() == new.len()
+        && old.iter().zip(&new).all(|(o, n)| o.id == n.id);
+    if !same_apps {
+        return Some(model(new));
+    }
+    for (i, n) in new.into_iter().enumerate() {
+        let Some(o) = old.row_data(i) else { continue };
+        // the folder pictures are a model of their own, never equal as such
+        let kids_same = o.kids.iter().eq(n.kids.iter());
+        if !kids_same || (AppEntry { kids: n.kids.clone(), ..o }) != n {
+            old.set_row_data(i, n);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod home_rows {
+    use super::*;
+
+    fn app(id: &str, running: bool) -> AppEntry {
+        AppEntry { id: id.into(), running, kids: model(vec![MiniIcon { glyph: "g".into(), ..Default::default() }]), ..Default::default() }
+    }
+
+    #[test]
+    fn only_a_changed_app_set_makes_a_new_model() {
+        let old = model(vec![app("a", false), app("b", false)]);
+        assert!(update_rows(old.clone(), vec![app("a", true), app("b", false)]).is_none());
+        assert!(old.row_data(0).unwrap().running && !old.row_data(1).unwrap().running);
+        assert!(update_rows(old.clone(), vec![app("b", false), app("a", true)]).is_some());
+        assert!(update_rows(old.clone(), vec![app("a", true)]).is_some());
+        assert!(update_rows(ModelRc::default(), vec![app("a", true)]).is_some());
+    }
 }
 
 fn remove_demo_android(id: &str) {

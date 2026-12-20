@@ -15,6 +15,7 @@ import os, re, subprocess, time
 POS = "/sys/devices/platform/lis3lv02d/position"
 LOCK = "/var/lib/n9/rotation-lock"
 STATE = "/run/n9-orientation"
+RESET = "/run/user/1000/n9-mode-reset"
 OUT = "DSI-1"
 TOUCH = "Atmel maXTouch Touchscreen"
 CONF = {"invert_x": "1", "invert_y": "1",
@@ -70,6 +71,16 @@ def main():
     os.makedirs("/var/lib/n9", exist_ok=True)
     while True:
         time.sleep(0.4)
+        # the session put the panel back to upright (xrandr --auto): turn picture and touch together again
+        if cur and os.path.exists(RESET):
+            try:
+                os.remove(RESET)
+            except OSError:
+                pass
+            apply(cur)
+        # start upright, with picture and touch known to agree (a flat phone gives no direction)
+        if cur is None and apply("portrait"):
+            cur = "portrait"
         if os.path.exists(LOCK):
             continue
         p = read_pos()

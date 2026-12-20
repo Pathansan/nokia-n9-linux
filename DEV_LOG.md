@@ -244,3 +244,39 @@ Store (r7, `out/builds/20261220-cheip-r7`, sha256 ff34a008...; r6 is the fallbac
 - Not checked yet: opening and removing Calculator, typing in search, any of the other picks. The size shown leaves out the packages an app needs.
 
 CPU: speed-bin bit 9 = 0 (sold as 800 MHz), but the 1 GHz fuse (OPP1G, 0xaac9b1) is filled in. To try from RAM first; not done.
+
+## 2026-12-20: Speed: page flips, fixed X driver, fewer redraws (r8-r10)
+
+Where an 80 ms frame went: finger events handled twice (about 20 ms), drawing 13 ms, then about 50 ms waiting: the shell's window had an alpha channel, so X copied each frame twice instead of flipping.
+- Shell: patched `i-slint-backend-winit` (one move per frame, no second pass as mouse, no alpha on the N9); Thumb-2, `-Os`, non-PIC build (70 -> 52 MB).
+- X driver: `patches/xf86-video-omap/` (README there). Without it a flipping shell freezes the picture as soon as something else draws. Installed, package on hold, originals kept as `*.orig`.
+- First driver build was linked with `-z now`: X refused it ("undefined symbol: exaDriverAlloc") and the phone was not reachable, because Leste's `xorg` script waits for ever and sshd started after it. Battery had to be taken out. Since then:
+  - `etc/conf.d/ssh`: sshd before xorg (login 64 s after power-on instead of minutes);
+  - `n9-xdrv-trial`: no picture within 2 min -> old driver back and restart by sysrq. The put-back on the next start is proven (it happened); the 2-minute restart is not tested yet.
+- `n9-rotate` / session: starting the session while the phone lay sideways left touch turned against the picture.
+- Apps were told to draw with OpenGL, which is LLVM on the CPU here: GNOME Calculator first picture 30.5 s -> 7.3 s with GTK's cairo renderer.
+
+Average fps while moving, same scripted gestures (r7 and r8 rows: on battery; the others on USB power):
+
+| | pages | shade | Settings scroll |
+|---|---|---|---|
+| r7, old driver | 14.3 | 10.0 | 10.2 |
+| r8, old driver | 20.0 | 18.8 | 17.0 |
+| r8, new driver | 28.1-28.8 | 26.6-27.5 | 20.1-22.2 |
+| r9, new driver | 32.8 | 28.0 | 21.1 |
+| r10, new driver | 32.9 | 28.1 | 26.9 |
+
+Opening Settings: the icon size depended on the space above the keyboard, which depends on the open app, so all 43 icon pictures were drawn again (same size) at each opening: one 157 ms frame. `icon-now` in `screens.slint` passes the size on only when it changes: 47 ms. The first opening still takes about 0.6 s to build the page; after that Settings stays built until another app opens (reopening not measured).
+
+r11 (installed, sha256 339e6c30...): with moves merged into one per frame, the home gesture measured a flick as slow and opened the recent apps at every speed (r8-r10). The first step now counts whole, and so does the mean speed of the swipe. Owner tried it by hand: works.
+
+Other notes:
+- Another agent on the same computer RAM-booted a 6.6.166 CI kernel on this phone at 11:54. The flashed kernel (6.6.164-n9a) was not touched (hash checked). One agent at a time.
+- A cable under the screen tore when the phone was opened. Display and touch work; probably the light/proximity sensor flex, not confirmed.
+
+Battery, found on the way, open:
+- The phone switched itself off at 04:32 because it was empty: 53 % at 03:06, then 85 min, mostly with the screen off.
+- The gauge reads too high while charging (57 % shown, 31 % by its own estimate right after a restart). The 200 mOhm it assumes looks too low.
+- Screen off, USB plugged: the CPU is 88 % idle but stays in C1; deeper states are hardly used.
+
+Also open: the on-screen keyboard covers GNOME Calculator's keys.
