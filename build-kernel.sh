@@ -5,7 +5,6 @@ WORK_DIR="${WORK_DIR:-/work}"
 SRC_DIR="${WORK_DIR}/linux-src"
 OUT_DIR="${WORK_DIR}/out"
 MOD_DIR="${OUT_DIR}/modules"
-PATCH_FILE="${WORK_DIR}/patches/nokia-n9-display-touch.patch"
 
 mkdir -p "${OUT_DIR}" "${MOD_DIR}"
 
@@ -18,14 +17,7 @@ fi
 
 cd "${SRC_DIR}"
 
-if [ -f "${PATCH_FILE}" ]; then
-    if git apply --reverse --check "${PATCH_FILE}" 2>/dev/null; then
-        echo "Patch already applied: ${PATCH_FILE}"
-    else
-        echo "Applying ${PATCH_FILE}..."
-        git apply "${PATCH_FILE}"
-    fi
-fi
+"${WORK_DIR}/tools/apply-kernel-patch.sh" "${SRC_DIR}"
 
 # PowerVR SGX530 kernel driver (vendored in gpu/, kept out of the patch file)
 "${WORK_DIR}/tools/add-pvrsgx.sh" "${SRC_DIR}"
