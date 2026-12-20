@@ -216,3 +216,13 @@ Goal from the owner: Cheip as the only system, one partition. Order chosen so th
 - Back to MeeGo's kernel: same command with `backup/meego-kernel-mtd2.bin` (not tried).
 - Checked: kernel read back from mtd2 = built file (sha256 1795e088...). Phone starts Cheip alone (SSH about 2 min after restart). kcheck ok.
 - mtd0 and mtd3 unchanged. mtd1 (config): 4 empty pages filled (kernel-ver and sw-release-ver blanked, 2 sec-info-cfg entries); mtd5 (moslo): 7 empty blocks got UBI headers. No existing page changed. Copies: `backup/mtd-20261220-postflash/`.
+
+## 2026-12-20: MeeGo erased, Cheip is the only system (owner approved)
+
+- `n9-rescue` from the flashed kernel works (telnet on USB). It left the image and MyDocs mounted; fixed in `configs/initramfs-init` (the flashed kernel still has the old code; it no longer matters with one partition).
+- The CPU runs slowly in rescue (no cpufreq driver there). Loading `cpufreq-dt` from the installed system and setting `performance` gives 800 MHz.
+- System image copied while not mounted read-write, sha256 equal on phone and computer. `install-solo.sh image|check|install`: about 14 min, read-back equal, then the partition table.
+- Now: `/dev/mmcblk1p1`, ext4, label `cheip`, 15 GB, 12 GB free; grown by itself on the first start. kcheck: all 21 ok. SSH about 2 min after a restart.
+- Owner did not want the MyDocs files back. Home folder has Music, Pictures, Videos, Documents, Downloads; `user-dirs.dirs` points to them.
+- Backups (this computer only, not in git): `backup/emmc-20261219/` (MeeGo, MyDocs), `backup/emmc-20261220/` (Cheip system as of today, old Phosh image).
+- Next: start by charger without a computer; AOD "off"; opening Settings and scrolling speed; update button; Android trial.

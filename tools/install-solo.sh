@@ -47,6 +47,13 @@ EOF
   debugfs -R "cat /etc/fstab" "$out" 2>/dev/null | cmp - "$t/new" || die "fstab was not written"
   e2fsck -fn "$out" >/dev/null || die "image does not check clean"
   rm -r "$t"
+  # write only what is used: the first start grows the file system to the whole storage
+  resize2fs -M "$out" >/dev/null 2>&1 || die "could not shrink the image"
+  local blocks mib
+  blocks=$(dumpe2fs -h "$out" 2>/dev/null | awk '/^Block count/{print $3}')   # 4 KiB each
+  mib=$(((blocks + 255) / 256 + 256))                    # some room to start in
+  truncate -s "${mib}M" "$out"; resize2fs "$out" >/dev/null 2>&1 || die "could not size the image"
+  e2fsck -fy "$out" >/dev/null || [ $? -le 1 ] || die "image does not check clean after shrinking"
   sha256sum "$out" | tee "$out.sha256"
 }
 
