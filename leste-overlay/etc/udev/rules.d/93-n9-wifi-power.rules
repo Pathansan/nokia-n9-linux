@@ -1,0 +1,3 @@
+# WL1273: with power saving on, joining fails or the router drops the phone after
+# 60 s ("inactivity"). Off before wpa_supplicant ever uses it.
+ACTION=="add", SUBSYSTEM=="net", KERNEL=="wlan0", RUN+="/usr/sbin/iwconfig wlan0 power off"

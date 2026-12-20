@@ -61,18 +61,23 @@ flag)
 	mkdir -p /var/lib/cheip
 	if [ "$2" = set ]; then echo 1 > "/var/lib/cheip/$3"; else rm -f "/var/lib/cheip/$3"; fi ;;
 linux)
-	# Store apps: only the packages the Store lists
-	case "$3" in gnome-text-editor|gnome-console|warp|dialect|amberol|shortwave|tuba|dino-im|gnome-chess|gnome-mines|gnome-sudoku|loupe) ;; *) exit 1 ;; esac
+	# Store apps: only the packages the Store lists (a root-owned file)
+	case "$3" in ''|-*|*[!a-z0-9.+-]*) exit 1 ;; esac
+	grep -qxF -- "$3" /usr/share/cheip/linux-apps.list || exit 1
 	P=/run/cheip-linux-$3.progress
 	case "$2" in
 	add)
 		: > "$P"; chmod 644 "$P"
 		[ -n "$(find /var/lib/apt/lists -name '*Packages*' -mtime -3 2>/dev/null | head -n 1)" ] || apt-get update >/dev/null 2>&1
-		DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o APT::Status-Fd=3 "$3" 3>&1 >/dev/null 2>/dev/null |
+		DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove --no-install-recommends -o APT::Status-Fd=3 "$3" 3>&1 >/dev/null 2>/dev/null |
 			awk -F: -v p="$P" '$1=="dlstatus"{print int($3*0.9) "/100" >> p; fflush(p)} $1=="pmstatus"{print int(90+$3*0.1) "/100" >> p; fflush(p)}'
 		rm -f "$P"
 		dpkg-query -W -f '${db:Status-Abbrev}' "$3" 2>/dev/null | grep -q '^ii' ;;
-	del) DEBIAN_FRONTEND=noninteractive apt-get remove -y "$3" >/dev/null 2>&1 ;;
+	del)
+		# never take a part of the system along with it
+		apt-get -s remove "$3" 2>/dev/null | awk '$1=="Remv"{print $2}' |
+			grep -qE '^(hildon|maemo|xserver|xinit|openbox|cheip|openrc|dbus|python3|python3-gi|wpasupplicant|openssh|pulseaudio|pipewire|wireplumber|sudo|udev|eudev|pvr|libgl|mesa)' && exit 1
+		DEBIAN_FRONTEND=noninteractive apt-get remove -y "$3" >/dev/null 2>&1 ;;
 	*) exit 1 ;;
 	esac ;;
 autorotate)

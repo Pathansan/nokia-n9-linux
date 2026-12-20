@@ -3517,7 +3517,7 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
                 crate::ctl_novagram::open_note(&ui, n.id);
             }
             if n.app_id == "store" && n.app == "App updates" {
-                ui.global::<crate::StoreG>().set_tab(0);
+                ui.global::<crate::StoreG>().set_tab(if ui.global::<crate::Sys>().get_has_android() { 0 } else { 1 });
                 ui.global::<crate::StoreG>().set_updates_open(true);
             }
         } else if n.app_id == "usb" {

@@ -1,14 +1,28 @@
 #!/sbin/openrc-run
-description="DHCP + power-save off for wlan0 through wpa_cli events"
-depend() { after networking; }
+# Wi-Fi for Cheip: wpa_supplicant, DHCP on connect, power saving off.
+# Leste's connection manager (icd2) is out of the default runlevel: it started
+# wpa_supplicant about 70 s into a start and then drove it as well, which broke joins.
+description="Wi-Fi (wpa_supplicant, DHCP, power saving off)"
+depend() { need dbus; after networking udev; before xorg ofono cellulard icd2 hildon-desktop af-services; }
+WPA=/run/wpa_supplicant.wlan0.pid
 start() {
-	ebegin "Starting n9-wifi event hook"
-	# wpa_supplicant (started by ifupdown) may need a moment for its socket
-	for i in 1 2 3 4 5 6 7 8 9 10; do [ -S /var/run/wpa_supplicant/wlan0 ] && break; sleep 1; done
+	ebegin "Starting Wi-Fi"
+	i=0; while [ ! -e /sys/class/net/wlan0 ] && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
+	ip link set wlan0 up 2>/dev/null; iwconfig wlan0 power off 2>/dev/null
+	pidof wpa_supplicant >/dev/null ||
+		/sbin/wpa_supplicant -B -s -P $WPA -i wlan0 -u -D nl80211,wext -c /etc/wpa_supplicant/wpa_supplicant.conf
+	i=0; while [ ! -S /var/run/wpa_supplicant/wlan0 ] && [ $i -lt 20 ]; do sleep 0.2; i=$((i + 1)); done
 	start-stop-daemon --start --background --make-pidfile --pidfile /run/n9-wifi.pid \
 		--exec /usr/sbin/wpa_cli -- -i wlan0 -a /usr/local/sbin/n9-wifi-event
 	start-stop-daemon --start --background --make-pidfile --pidfile /run/n9-wifi-watch.pid \
 		--exec /usr/local/sbin/n9-wifi-watch
 	eend $?
 }
-stop() { ebegin "Stopping n9-wifi"; start-stop-daemon --stop --pidfile /run/n9-wifi.pid; start-stop-daemon --stop --pidfile /run/n9-wifi-watch.pid; eend 0; }
+stop() {
+	ebegin "Stopping Wi-Fi"
+	start-stop-daemon --stop --pidfile /run/n9-wifi.pid; start-stop-daemon --stop --pidfile /run/n9-wifi-watch.pid
+	# say goodbye, so the router does not keep a dead session for the next start
+	wpa_cli -i wlan0 disconnect >/dev/null 2>&1
+	start-stop-daemon --stop --pidfile $WPA
+	eend 0
+}

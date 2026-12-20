@@ -78,6 +78,8 @@ for d,dn,fn in os.walk(S):
 open(C,'w').write('\n'.join(o)+'\n')
 print(len(o),'debugfs commands')
 E
+# Leste's connection manager fights n9-wifi over wpa_supplicant
+echo "rm /etc/runlevels/default/icd2" >> "$W/cmds"
 debugfs -w -f "$W/cmds" "$OUT" > "$W/debugfs.log" 2>&1 || true
 grep -i -E "fail|no space|error" "$W/debugfs.log" | grep -v -i "File not found\|already exists" | head -5 || true
 e2fsck -fn "$OUT" 2>&1 | tail -3

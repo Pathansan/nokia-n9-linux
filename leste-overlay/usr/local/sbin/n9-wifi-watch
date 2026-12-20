@@ -3,6 +3,9 @@
 # after a drop: auth requests time out until the interface is cycled.
 IF=wlan0; bad=0
 while :; do
+	# off before joining too, not only once connected
+	ps_on=$(iwconfig "$IF" 2>/dev/null | grep -c 'Power Management:on')
+	[ "$ps_on" = 0 ] || iwconfig "$IF" power off 2>/dev/null
 	if wpa_cli -i "$IF" status 2>/dev/null | grep -q '^wpa_state=COMPLETED'; then
 		bad=0
 		# associated before wpa_cli attached (cold boot): the CONNECTED event was missed, so get an address here
@@ -13,11 +16,11 @@ while :; do
 	else
 		bad=$((bad + 1))
 	fi
-	# the access point drops it once about a minute after nearly every start:
-	# after 15 s without a connection cycle it, then give it 40 s
-	if [ "$bad" -eq 3 ]; then
+	# after 30 s without a connection cycle it, then give it 40 s (a first
+	# scan and join can take 20 s: sooner cut short joins that were going well)
+	if [ "$bad" -eq 6 ]; then
 		ip link set "$IF" down; sleep 1; ip link set "$IF" up
 	fi
-	[ "$bad" -ge 11 ] && bad=0
+	[ "$bad" -ge 14 ] && bad=0
 	if [ "$bad" -gt 0 ]; then sleep 5; else sleep 20; fi
 done

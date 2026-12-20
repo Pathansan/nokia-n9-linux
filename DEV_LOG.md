@@ -226,3 +226,21 @@ Goal from the owner: Cheip as the only system, one partition. Order chosen so th
 - Owner did not want the MyDocs files back. Home folder has Music, Pictures, Videos, Documents, Downloads; `user-dirs.dirs` points to them.
 - Backups (this computer only, not in git): `backup/emmc-20261219/` (MeeGo, MyDocs), `backup/emmc-20261220/` (Cheip system as of today, old Phosh image).
 - Next: start by charger without a computer; AOD "off"; opening Settings and scrolling speed; update button; Android trial.
+
+## 2026-12-20: Wi-Fi joins, Store with many more apps (r7)
+
+Wi-Fi (owner: leave as is while it works):
+- Power saving was on while joining; icd2 drove wpa_supplicant as well; the radio ran on a generic calibration file.
+- Now: power saving off from the udev rule on; `n9-wifi` starts wpa_supplicant itself; icd2 out of the default runlevel (undo: `rc-update add icd2 default`); `n9-wifi-cal` (run once by hand per phone) takes the factory calibration from mtd1, read-only.
+- Result: downloads 2.2-3.5 MB/s, rejoins 6 of 6, usually under 4 s.
+- Still open: the first joins after a restart fail a few times, online about 1.5 min after the start. Cause unknown. Long-term stability not tested.
+- `hci_nokia` blacklisted: Bluetooth did not start anyway (firmware missing). Undo by deleting `/etc/modprobe.d/n9-no-bt.conf`.
+
+Store (r7, `out/builds/20261220-cheip-r7`, sha256 ff34a008...; r6 is the fallback):
+- `tools/build-store-catalog.py` makes the list from Debian trixie armhf metadata: 1678 apps, 79 shown when browsing, the rest by searching. Output goes to `/usr/share/cheip/` (`linux-apps.json`, `linux-apps.list`, `app-icons/`).
+- The root helper installs only packages in `linux-apps.list`, never with removals, and refuses a removal that takes system parts along.
+- Checked: list, icons, app page; helper refuses an unlisted package and a bad argument; Calculator installed by tapping Install.
+- That install took 75 s: about 7 s download, 22 s unpacking, 22 s `hildon-update-category-database` (old Leste menu, probably not needed by Cheip), 17 s `ldconfig`.
+- Not checked yet: opening and removing Calculator, typing in search, any of the other picks. The size shown leaves out the packages an app needs.
+
+CPU: speed-bin bit 9 = 0 (sold as 800 MHz), but the 1 GHz fuse (OPP1G, 0xaac9b1) is filled in. To try from RAM first; not done.
