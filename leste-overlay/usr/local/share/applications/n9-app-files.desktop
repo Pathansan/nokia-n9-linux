@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Exec=/usr/local/bin/n9-app Files
+Icon=system-file-manager
+Categories=Utility;

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Restart into rescue mode once: root shell over USB (telnet 192.168.42.1).
+# For an N9 whose hardware keys are dead.
+mkdir -p /var/lib/n9 && : > /var/lib/n9/rescue && sync && exec /sbin/reboot

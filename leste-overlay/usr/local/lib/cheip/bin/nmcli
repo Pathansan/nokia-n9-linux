@@ -1,0 +1,14 @@
+#!/bin/sh
+# The few nmcli calls Cheip makes, answered from wpa_supplicant (Leste on the N9 has no NetworkManager).
+H="sudo -n /usr/libexec/cheip/cheip-helper"
+case "$*" in
+"radio wifi") $H nm-radio ;;
+"radio wifi on") exec $H nm-wifi on ;;
+"radio wifi off") exec $H nm-wifi off ;;
+"-t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan yes") exec $H nm-list scan ;;
+"-t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan no") exec $H nm-list ;;
+"-t -f IN-USE,SIGNAL device wifi list --rescan no") $H nm-list | awk -F: '{print $1":"$(NF-1)}' ;;
+"dev wifi connect "*) exec $H nm-open "$4" ;;
+"connection delete id "*|"con delete id "*) exec $H nm-forget "$4" ;;
+*) exit 1 ;;
+esac

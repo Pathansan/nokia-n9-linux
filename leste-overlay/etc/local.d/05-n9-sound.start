@@ -1,0 +1,10 @@
+#!/bin/sh
+# Empty SPI buses hold 18 of the 32 DMA channels; without a free one the sound card fails to register.
+# Newer device trees disable them; this covers older kernels.
+grep -q '^ *[0-9]' /proc/asound/cards 2>/dev/null && exit 0
+for d in /sys/bus/platform/drivers/omap2_mcspi/*.spi; do
+	[ -e "$d" ] || continue
+	ls "$d"/spi_master/*/ | grep -qE '^spi[0-9]+\.[0-9]+$' && continue
+	basename "$d" > /sys/bus/platform/drivers/omap2_mcspi/unbind
+done
+echo sound > /sys/bus/platform/drivers/n950-audio/bind

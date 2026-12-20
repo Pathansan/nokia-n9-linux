@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Gallery
+Exec=/usr/local/bin/n9-app Gallery
+Icon=image-x-generic
+Categories=Utility;

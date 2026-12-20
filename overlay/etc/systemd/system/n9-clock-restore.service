@@ -1,0 +1,7 @@
+[Unit]
+Description=Restore the Nokia N9 clock
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/n9-clock restore

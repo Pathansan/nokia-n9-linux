@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-DEBIAN_IMG="${1:-${SCRIPT_DIR}/debian12-xfce/nokia-n9-debian12-xfce.ext4}"
+DEBIAN_IMG="${1:-${SCRIPT_DIR}/debian12-phosh/nokia-n9-debian12-phosh.ext4}"
 KERNEL_IMG="${2:-${SCRIPT_DIR}/out/zImage-dtb}"
 
 if [ ! -f "${KERNEL_IMG}" ]; then
@@ -10,7 +10,7 @@ if [ ! -f "${KERNEL_IMG}" ]; then
     exit 1
 fi
 if [ ! -f "${DEBIAN_IMG}" ]; then
-    echo "ERROR: Debian 12 XFCE4 ext4 image not found at ${DEBIAN_IMG}" >&2
+    echo "ERROR: Debian 12 Phosh ext4 image not found at ${DEBIAN_IMG}" >&2
     exit 1
 fi
 
@@ -49,7 +49,7 @@ echo "Deploying to ${DEV} mounted at ${MNT}..."
 mkdir -p "${MNT}/linux"
 cp -v "${KERNEL_IMG}" "${MNT}/linux/zImage-dtb"
 [ -f "${SCRIPT_DIR}/out/omap3-n9.dtb" ] && cp -v "${SCRIPT_DIR}/out/omap3-n9.dtb" "${MNT}/linux/omap3-n9.dtb"
-cp -v "${DEBIAN_IMG}" "${MNT}/linux/nokia-n9-debian12-xfce.ext4"
+cp -v "${DEBIAN_IMG}" "${MNT}/linux/nokia-n9-debian12-phosh.ext4"
 
 echo "Syncing filesystem (this may take 1-2 minutes for the 2.5 GB ext4 image)..."
 sync

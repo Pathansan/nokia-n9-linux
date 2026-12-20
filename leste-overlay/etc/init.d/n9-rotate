@@ -1,0 +1,6 @@
+#!/sbin/openrc-run
+description="Auto-rotate by switching the panel's mode (the panel turns the picture)"
+command=/usr/local/sbin/n9-rotate
+command_background=yes
+pidfile=/run/n9-rotate.pid
+depend() { after xorg; }

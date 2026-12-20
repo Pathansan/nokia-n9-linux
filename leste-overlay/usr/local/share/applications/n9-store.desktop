@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Store
+Exec=/usr/local/bin/n9-store
+Icon=system-software-install
+Categories=System;

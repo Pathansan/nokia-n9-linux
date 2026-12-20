@@ -1,0 +1,4 @@
+#!/bin/sh
+# This image has no "local" service: run /etc/local.d/*.start from rc.local's hook instead
+for f in /etc/local.d/*.start; do [ -x "$f" ] && "$f"; done
+exit 0

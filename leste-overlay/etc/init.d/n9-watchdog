@@ -1,0 +1,10 @@
+#!/sbin/openrc-run
+description="Userspace hardware watchdog (resets the N9 if userland or shutdown hangs)"
+command=/usr/local/sbin/n9-watchdog
+command_background=true
+pidfile=/run/n9-watchdog.pid
+
+depend() {
+	after localmount
+	before n9-keepawake
+}

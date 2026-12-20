@@ -1,0 +1,18 @@
+#!/usr/bin/python3
+"""n9-watchdog: take over feeding the OMAP hardware watchdog from the kernel.
+
+While this process lives it pings /dev/watchdog every 5 s. If it is ever killed (for example
+by a shutdown that hangs after "sending SIGTERM to all remaining processes") the device is
+left open without the magic-close 'V', so the kernel stops feeding it and the SoC resets after
+the 30 s margin (omap_wdt.timer_margin=30). Never write 'V' here: that would disarm it.
+"""
+import os, time, signal
+
+signal.signal(signal.SIGTERM, signal.SIG_DFL)   # die without magic close, on purpose
+fd = os.open("/dev/watchdog", os.O_WRONLY)
+while True:
+    try:
+        os.write(fd, b"\0")
+    except OSError:
+        pass
+    time.sleep(5)

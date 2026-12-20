@@ -16,7 +16,7 @@ Guide for AI agents working in this repository.
 
 - **SoC / PMIC:** TI OMAP3630/DM3730 ES1.2, TWL5031 PMIC (`ti,twl5031`, compatible with `twl4030_wdt`).
 - **Display:** `nokia,pyrenees` (`480x854` AMOLED DSI command-mode panel, `panel-dsi-cm`, `fb0` via `omapdrmdrmfb`).
-- **Touchscreen:** Atmel maXTouch (`atmel_mxt_ts` at `1-004b`), firmware config `firmware/maxtouch.cfg` (bundled into `initramfs` at `/lib/firmware/maxtouch.cfg`). Note: kernel reports `X853Y479` (X/Y orientation vs `480x854` display may need a `TransformationMatrix` in `overlay/etc/X11/xorg.conf.d/20-touchscreen.conf` once tested in XFCE4).
+- **Touchscreen:** Atmel maXTouch (`atmel_mxt_ts` at `1-004b`), firmware config `firmware/maxtouch.cfg` (bundled into `initramfs` at `/lib/firmware/maxtouch.cfg`). Kernel reports `X479Y853`, matching the display.
 - **Internal eMMC:** **`/dev/mmcblk1`** (14.8 GiB Hynix), NOT `mmcblk0`:
   - `mmcblk1p1`: VFAT `MyDocs` (8.8 GiB) — mounts on host as `0421:0518` Mass Storage
   - `mmcblk1p2`: Harmattan stock rootfs (4 GiB)
@@ -67,9 +67,7 @@ NOLO (`2.3.6`) boots unsigned `out/zImage-dtb` with `R&D mode: disabled` **only 
   - Watchdogs (`omap_wdt` + `twl4030_wdt`) stable past 45+ minutes.
   - Display (`omapdrm` / `nokia,pyrenees` `480x854`, boot brightness `120/255`) and Atmel maXTouch (`maxtouch.cfg` applied -> native `X479Y853`, no rotation hack needed).
   - I2C-1 (`&i2c2`) devices verified live: `0x55` (`bq27521` fuel gauge, live `voltage_now`), `0x6b` (`bq24156` USB charger), `0x19` (`tlv320dac33`), `0x60` (`tpa6130a2`), `0x39` (`apds990x`).
-  - `&mcspi4` (`ti,wl1273`) probes cleanly (`wl1271_spi spi3.0: selected chip family is wl127x`).
+  - Wi-Fi is on **SDIO (`&mmc3`)**, not `&mcspi4`: only the N950 uses SPI.
   - **Debian 12 Phosh Mobile** (`nokia-n9-debian12-phosh.ext4`, `phosh-core` + `phoc` with `WLR_RENDERER=pixman`, `scale = 1.5`, `squeekboard`, `ti1273.bin` injected) is deployed on `MyDocs/linux/` and `phosh.service` runs (~95 MiB RAM).
 - **Open items to finish next:**
-  1. **Phosh display refresh / blank screen:** `phoc` (`WLR_RENDERER=pixman`) + `phosh` run cleanly with `dpms=On`, `brightness=120`, `Output 'DSI-1' added 48mm x 87mm`, yet screen looked off to the user—check (a) `upower.service` 50s D-Bus timeout in `journalctl -b`, (b) whether `omapdrm` DSI command-mode panel (`panel-dsi-cm`) needs `DRM_IOCTL_MODE_DIRTYFB` / atomic flush with `phoc` pixman renderer, and (c) `squeekboard` OSK D-Bus activation (`sm.puri.OSK0`).
-  2. **USB charging (`bq24156-0`):** Driver registers at `/sys/class/power_supply/bq24156-0`, but reports `status=Not charging` even after `echo host > mode`. Inspect `bq24156-0` I2C registers (`registers` sysfs attr) and `twl4030_usb` / `bq2415x` charge-enable (`CE` bit / `stat`) so the N9 actively charges over USB while running Linux.
-  3. **Wi-Fi (`wlan0`) & Bluetooth (`hci0`):** `wl1271_spi` selects `wl127x`, but `wlan0` did not appear yet (verify `wl12xx` probe + `ti-connectivity/wl127x-fw-5-sr.bin` / `wl1271-nvs.bin`). Bluetooth `hci0` uploaded `ti1273.bin` (39 KB) then hit `Opcode 0x1003 failed: -110` (check `ti1273_le.bin` vs `ti1273.bin` or `hci_nokia` baudrate/wakeup GPIO).
+  See `DEV_LOG.md` for the current status, root causes and open items.

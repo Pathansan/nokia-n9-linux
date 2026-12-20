@@ -1,0 +1,7 @@
+#!/bin/sh
+# Touch cannot wake the N9 once mce blanks the panel (controller reports nothing),
+# so keep the display from blanking; the shell dims itself instead.
+while :; do
+  dbus-send --system --type=method_call --dest=com.nokia.mce /com/nokia/mce/request com.nokia.mce.request.req_display_blanking_pause >/dev/null 2>&1
+  sleep 20
+done

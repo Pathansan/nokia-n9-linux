@@ -11,3 +11,6 @@ ubiboot/
 *.tar.gz
 *.dtb
 zImage*
+__pycache__/
+# unused duplicate; the patched copy is cheip-n9/shell/vendor/femtovg-0.28.0
+/vendor/

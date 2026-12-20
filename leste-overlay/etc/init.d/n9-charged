@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+# Keeps the TWL5031 BCC watchdog kicked and the bq24156 charger set up
+# (see overlay/usr/local/sbin/n9-charged; mainline has no BCC driver).
+
+description="N9 charger daemon"
+command=/usr/local/sbin/n9-charged
+command_background=yes
+pidfile=/run/n9-charged.pid
+
+depend() {
+	after udev eudev
+	before dsme
+}

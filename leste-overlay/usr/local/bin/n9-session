@@ -1,0 +1,15 @@
+#!/bin/sh
+# Session of the N9 phone shell (replaces hildon-desktop): window manager,
+# on-screen keyboard, shell. Respawns the shell if it dies.
+export DISPLAY=:0
+mkdir -p /tmp/hildon-desktop
+for s in desktop-started hildon-home status-menu; do : > /tmp/hildon-desktop/$s.stamp; done
+xset s off -dpms 2>/dev/null
+xsetroot -solid '#101418' -cursor_name left_ptr 2>/dev/null
+openbox --config-file /etc/n9/openbox-rc.xml >/tmp/n9-openbox.log 2>&1 &
+sleep 1
+(sleep 4; onboard >/tmp/n9-onboard.log 2>&1) &
+while :; do
+	/usr/local/bin/n9-shell >>/tmp/n9-shell.log 2>&1
+	sleep 1
+done

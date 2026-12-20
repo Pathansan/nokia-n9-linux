@@ -1,0 +1,88 @@
+#!/usr/bin/python3
+"""n9-touchwake: wake the N9 by double-tapping the dark touchscreen.
+
+The N9's power and volume keys may be dead, and mce keeps the touchscreen
+inhibited ("inhibited" in sysfs) while the display is blanked, so a touch can
+never wake the phone. While the display is off, keep the touchscreen
+un-inhibited, watch for a tap, and ask mce to turn the
+display on (unlocking the tklock turns the display on; a plain
+req_display_state_on does not while the tklock is set).
+"""
+import glob, os, select, struct, subprocess, time
+
+DEV = "/dev/input/event0"           # Atmel maXTouch
+INHIBIT = "/sys/class/input/input0/inhibited"
+BL = glob.glob("/sys/class/backlight/*")
+BL_SAVED = "/var/lib/n9/brightness"
+EV_KEY, BTN_TOUCH = 1, 0x14a
+MCE = ["dbus-send", "--system", "--dest=com.nokia.mce", "/com/nokia/mce/request"]
+
+def rd(path, default=""):
+    try:
+        return open(path).read().strip()
+    except OSError:
+        return default
+
+def display_off():
+    if rd(INHIBIT) == "1":
+        return True
+    return bool(BL) and rd(BL[0] + "/brightness", "1") == "0"
+
+def wake():
+    for call in ("com.nokia.mce.request.req_display_state_on",):
+        subprocess.run(MCE + [call], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(MCE + ["com.nokia.mce.request.req_tklock_mode_change", "string:unlocked"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(0.5)
+    if BL and rd(BL[0] + "/brightness", "1") == "0":
+        level = rd(BL_SAVED, "160")
+        try:
+            open(BL[0] + "/brightness", "w").write(level)
+        except OSError:
+            pass
+
+def main():
+    fd = os.open(DEV, os.O_RDONLY | os.O_NONBLOCK)
+    taps = []
+    while True:
+        off = display_off()
+        if off and rd(INHIBIT) == "1":
+            try:
+                open(INHIBIT, "w").write("0")   # let touches through while dark
+            except OSError:
+                pass
+        if not off:
+            # Lit screen: nothing to wake. Waking for every touch report cost
+            # 6 % of the CPU in the middle of swipes; just empty the queue
+            time.sleep(0.5)
+            try:
+                while len(os.read(fd, 4096)) == 4096:
+                    pass
+            except (BlockingIOError, OSError):
+                pass
+            continue
+        r, _, _ = select.select([fd], [], [], 0.5)
+        if not r:
+            continue
+        try:
+            data = os.read(fd, 16 * 64)
+        except BlockingIOError:
+            continue
+        for i in range(0, len(data) - 15, 16):
+            _, _, typ, code, val = struct.unpack("<iiHHi", data[i:i + 16])
+            if typ == EV_KEY and code == BTN_TOUCH and val == 1 and display_off():
+                now = time.time()
+                taps = [t for t in taps if now - t < 0.8] + [now]
+                if len(taps) >= 1:
+                    taps = []
+                    wake()
+                    time.sleep(1.5)
+                    # drop what piled up while waking
+                    try:
+                        while os.read(fd, 4096):
+                            pass
+                    except BlockingIOError:
+                        pass
+
+if __name__ == "__main__":
+    main()

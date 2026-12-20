@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Music
+Exec=/usr/local/bin/n9-app Music
+Icon=multimedia-audio-player
+Categories=Utility;

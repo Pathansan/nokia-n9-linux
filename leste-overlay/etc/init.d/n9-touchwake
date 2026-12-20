@@ -1,0 +1,6 @@
+#!/sbin/openrc-run
+description="Wake the screen by double-tapping it (the hardware keys may be dead)"
+command=/usr/local/sbin/n9-touchwake
+command_background=yes
+pidfile=/run/n9-touchwake.pid
+depend() { need dbus; after mce; }

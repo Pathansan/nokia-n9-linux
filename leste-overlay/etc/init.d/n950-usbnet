@@ -1,0 +1,27 @@
+#!/sbin/openrc-run
+# Replaces Leste's configfs/CDC-ECM script: this kernel has g_ether (RNDIS)
+# built in, which owns the UDC from boot, so a configfs gadget cannot bind.
+# usb0 at 192.168.42.1/24; the PC uses 192.168.42.2.
+
+description="USB network to a PC (usb0, 192.168.42.1)"
+
+depend() {
+	after mount-configfs kmod
+	before ssh
+}
+
+start() {
+	ebegin "Starting the USB network (usb0)"
+	i=0
+	while [ ! -d /sys/class/net/usb0 ] && [ $i -lt 30 ]; do
+		sleep 1; i=$((i+1))
+	done
+	ip addr replace 192.168.42.1/24 dev usb0 && ip link set usb0 up
+	eend $?
+}
+
+stop() {
+	ebegin "Stopping the USB network"
+	ip link set usb0 down 2>/dev/null
+	eend 0
+}

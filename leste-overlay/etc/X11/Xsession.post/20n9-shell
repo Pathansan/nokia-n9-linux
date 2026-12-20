@@ -1,0 +1,5 @@
+# N9 phone session (see /usr/local/sbin/n9-session-select)
+case "$(cat /etc/n9-session 2>/dev/null)" in
+cheip) /usr/local/bin/cheip-session-n9 & ;;
+n9) /usr/local/bin/n9-session & ;;
+esac

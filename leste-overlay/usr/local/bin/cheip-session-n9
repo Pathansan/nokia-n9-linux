@@ -1,0 +1,30 @@
+#!/bin/sh
+# Session of the Cheip shell (Rust/Slint, GPL-3, github.com/cheipstudio-cmyk/cheip-os) on the N9.
+# Falls back to the older n9-shell session if it keeps crashing: the phone has no working keys to recover with.
+export DISPLAY=:0 XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/1000}"
+export PATH=/usr/local/lib/cheip/bin:$PATH
+export CHEIP_N9=1 CHEIP_RENDERER=gpu SLINT_BACKEND=winit-femtovg SLINT_FULLSCREEN=1 MESA_LOADER_DRIVER_OVERRIDE=pvr
+export SLINT_SCALE_FACTOR=1.3333
+mkdir -p /tmp/hildon-desktop
+for s in desktop-started hildon-home status-menu; do : > /tmp/hildon-desktop/$s.stamp; done
+# root can switch on measuring for one boot (tools/glprof)
+[ -r /run/cheip-debug.env ] && . /run/cheip-debug.env
+xset s off -dpms 2>/dev/null
+xsetroot -solid black 2>/dev/null
+openbox --config-file /etc/n9/openbox-rc.xml >"$XDG_RUNTIME_DIR/openbox.log" 2>&1 &
+sleep 1
+fails=0
+while [ $fails -lt 3 ]; do
+	# The omap X driver can leave the panel on a buffer nobody draws to any more once a full-screen GL window goes
+	# away (the picture freezes, touches still work): setting the mode afresh joins the two again
+	xrandr --output DSI-1 --off 2>/dev/null; xrandr --output DSI-1 --auto 2>/dev/null
+	t0=$(cut -d. -f1 /proc/uptime)
+	/usr/local/bin/cheip-shell >"$XDG_RUNTIME_DIR/cheip-shell.log" 2>&1
+	cp "$XDG_RUNTIME_DIR/cheip-shell.log" "$XDG_RUNTIME_DIR/cheip-shell.last.log" 2>/dev/null
+	t1=$(cut -d. -f1 /proc/uptime)
+	if [ -e "$XDG_RUNTIME_DIR/gpu-ui-planned" ]; then rm -f "$XDG_RUNTIME_DIR/gpu-ui-planned"; fails=0
+	elif [ $((t1 - t0)) -lt 60 ]; then fails=$((fails + 1)); else fails=0; fi
+	sleep 1
+done
+pkill -x -u "$(id -u)" openbox
+exec /usr/local/bin/n9-session

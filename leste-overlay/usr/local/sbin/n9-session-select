@@ -1,0 +1,15 @@
+#!/bin/sh
+# n9-session-select cheip|n9|hildon: choose the session. The Hildon pieces of
+# /etc/X11/Xsession.post are renamed to *.hildon while the N9 shell is used.
+P=/etc/X11/Xsession.post
+HILDON="15hildon-status-menu 16n9-maliit-server 18hildon-home 20conversations 20hildon-desktop 21hildon-desktop-wait 24connui-conndlgs 25hildon-input-method-configurator 32mafw-gst-renderer 32mafw-tracker-source 33mafw-iradio-source 39hildon-application-manager-settings-standard 40hildon-application-manager 60voicecallmanager 70osso-abook-home-applet 70sphone 98policykit-1-hildon"
+case "$1" in
+n9|cheip)
+	for f in $HILDON; do [ -e $P/$f ] && mv $P/$f $P/$f.hildon; done
+	echo "$1" > /etc/n9-session ;;
+hildon)
+	for f in $HILDON; do [ -e $P/$f.hildon ] && mv $P/$f.hildon $P/$f; done
+	echo hildon > /etc/n9-session ;;
+*) echo "usage: $0 cheip|n9|hildon (now: $(cat /etc/n9-session 2>/dev/null))"; exit 1 ;;
+esac
+echo "session: $(cat /etc/n9-session)"

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+Exec=/usr/local/bin/n9-app Calculator
+Icon=accessories-calculator
+Categories=Utility;

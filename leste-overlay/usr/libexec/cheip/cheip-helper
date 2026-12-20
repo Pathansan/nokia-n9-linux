@@ -1,0 +1,87 @@
+#!/bin/sh
+# Root side of the Cheip shell on the N9: only the actions listed here (sudoers allows nothing else).
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+W="wpa_cli -i wlan0"
+state() { $W status 2>/dev/null | sed -n 's/^wpa_state=//p'; }
+hex() { printf %s "$1" | od -An -v -tx1 | tr -d ' \n'; }
+# $1 = SSID; the password, if any, comes on stdin so it never shows in the process list
+join() {
+	h=$(hex "$1"); [ -n "$h" ] || exit 1
+	IFS= read -r psk || true
+	id=$($W add_network | tail -n 1); case "$id" in ''|*[!0-9]*) exit 1 ;; esac
+	{
+		echo "set_network $id ssid $h"
+		if [ -n "$psk" ]; then echo "set_network $id psk \"$psk\""; else echo "set_network $id key_mgmt NONE"; fi
+		echo "select_network $id"; echo quit
+	} | $W >/dev/null
+	n=0; while [ $n -lt 30 ]; do
+		sleep 1; n=$((n + 1))
+		if [ "$(state)" = COMPLETED ] && [ "$($W status | sed -n 's/^id=//p')" = "$id" ]; then
+			$W enable_network all >/dev/null; $W save_config >/dev/null; exit 0
+		fi
+		$W list_networks | awk -v i="$id" '$1==i' | grep -q TEMP-DISABLED && { echo "Secrets were required" >&2; break; }
+	done
+	$W remove_network "$id" >/dev/null; $W enable_network all >/dev/null; $W reassociate >/dev/null
+	exit 1
+}
+case "$1" in
+nm-radio) if [ -e /var/lib/cheip/wifi-off ]; then echo disabled; else echo enabled; fi ;;
+nm-wifi)
+	mkdir -p /var/lib/cheip
+	if [ "$2" = on ]; then rm -f /var/lib/cheip/wifi-off; $W enable_network all >/dev/null; $W reconnect >/dev/null
+	else : > /var/lib/cheip/wifi-off; $W disconnect >/dev/null; fi ;;
+nm-list)
+	[ "$2" = scan ] && { $W scan >/dev/null; sleep 4; }
+	cur=$($W status | sed -n 's/^bssid=//p')
+	$W scan_results | awk -F'\t' -v cur="$cur" 'NR>1 && $5!="" {
+		q=2*($3+100); if(q>100)q=100; if(q<0)q=0
+		s=$5; gsub(/\\/,"\\\\",s); gsub(/:/,"\\:",s)
+		sec=($4 ~ /WPA|WEP|SAE/) ? "WPA" : ""
+		print ($1==cur?"*":" ") ":" s ":" q ":" sec }' ;;
+nm-open) join "$2" </dev/null ;;
+nm-forget)
+	$W list_networks | awk -F'\t' -v s="$2" 'NR>1 && $2==s {print $1}' | while read -r i; do $W remove_network "$i" >/dev/null; done
+	$W save_config >/dev/null ;;
+wifi-connect)
+	# stdin: ssid, uuid, ssid bytes, password
+	IFS= read -r ssid; IFS= read -r _; IFS= read -r _; join "$ssid" ;;
+wifi-restart) rc-service n9-wifi restart >/dev/null 2>&1; $W reassociate >/dev/null ;;
+power)
+	case "$2" in
+	reboot) sync; exec reboot ;;
+	off|poweroff) sync; exec poweroff ;;
+	*) exit 1 ;;
+	esac ;;
+time) date -s "$2" >/dev/null && { hwclock -w 2>/dev/null; true; } ;;
+tz)
+	case "$2" in *..*|/*|'') exit 1 ;; esac
+	[ -f "/usr/share/zoneinfo/$2" ] && ln -sf "/usr/share/zoneinfo/$2" /etc/localtime && echo "$2" > /etc/timezone ;;
+flag)
+	case "$3" in ''|*[!a-z0-9-]*) exit 1 ;; esac
+	mkdir -p /var/lib/cheip
+	if [ "$2" = set ]; then echo 1 > "/var/lib/cheip/$3"; else rm -f "/var/lib/cheip/$3"; fi ;;
+linux)
+	# Store apps: only the packages the Store lists
+	case "$3" in gnome-text-editor|gnome-console|warp|dialect|amberol|shortwave|tuba|dino-im|gnome-chess|gnome-mines|gnome-sudoku|loupe) ;; *) exit 1 ;; esac
+	P=/run/cheip-linux-$3.progress
+	case "$2" in
+	add)
+		: > "$P"; chmod 644 "$P"
+		[ -n "$(find /var/lib/apt/lists -name '*Packages*' -mtime -3 2>/dev/null | head -n 1)" ] || apt-get update >/dev/null 2>&1
+		DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o APT::Status-Fd=3 "$3" 3>&1 >/dev/null 2>/dev/null |
+			awk -F: -v p="$P" '$1=="dlstatus"{print int($3*0.9) "/100" >> p; fflush(p)} $1=="pmstatus"{print int(90+$3*0.1) "/100" >> p; fflush(p)}'
+		rm -f "$P"
+		dpkg-query -W -f '${db:Status-Abbrev}' "$3" 2>/dev/null | grep -q '^ii' ;;
+	del) DEBIAN_FRONTEND=noninteractive apt-get remove -y "$3" >/dev/null 2>&1 ;;
+	*) exit 1 ;;
+	esac ;;
+autorotate)
+	mkdir -p /var/lib/n9
+	if [ "$2" = on ]; then rm -f /var/lib/n9/rotation-lock; else : > /var/lib/n9/rotation-lock; fi ;;
+ui)
+	# screen on: full clock at once (ondemand falls to 300 MHz between two frames); off: save power
+	if [ "$2" = off ]; then g=ondemand; else g=performance; fi
+	echo $g > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor ;;
+boost) exit 0 ;;
+*) exit 1 ;;
+esac

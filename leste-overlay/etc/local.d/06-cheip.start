@@ -1,0 +1,4 @@
+#!/bin/sh
+# What the Cheip shell (running as "user") may touch directly: screen brightness and power, touch input.
+for b in /sys/class/backlight/*; do chgrp video "$b/brightness" "$b/bl_power"; chmod g+w "$b/brightness" "$b/bl_power"; done
+id -nG user | grep -qw input || adduser user input >/dev/null

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Cheip sets the volume with amixer on a "Master" control; here that is PulseAudio's default sink.
+case "$*" in
+scontrols) echo "Simple mixer control 'Master',0" ;;
+"-M get Master") v=$(pactl get-sink-volume @DEFAULT_SINK@ | grep -o '[0-9]*%' | head -n 1); [ -n "$v" ] && echo "  Mono: Playback [$v] [on]" ;;
+"-q -M set Master "*) exec pactl set-sink-volume @DEFAULT_SINK@ "$5" ;;
+*) exit 1 ;;
+esac

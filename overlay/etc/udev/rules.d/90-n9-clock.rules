@@ -1,0 +1,2 @@
+# udevd itself may not set the clock, so leave it to a service.
+SUBSYSTEM=="rtc", KERNEL=="rtc0", ACTION=="add", TAG+="systemd", ENV{SYSTEMD_WANTS}+="n9-clock-restore.service"

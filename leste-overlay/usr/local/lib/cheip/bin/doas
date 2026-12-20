@@ -1,0 +1,4 @@
+#!/bin/sh
+# Cheip calls "doas [-n] /usr/libexec/cheip/cheip-helper ..."; Leste has sudo.
+[ "$1" = -n ] && shift
+exec sudo -n "$@"

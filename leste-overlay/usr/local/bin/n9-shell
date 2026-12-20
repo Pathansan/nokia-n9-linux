@@ -1,0 +1,847 @@
+#!/usr/bin/python3
+"""n9-shell: a small touch phone shell for the Nokia N9 on X11 (GPU stack).
+
+Status bar (top), navigation bar (bottom), app grid (home), quick settings
+(tap the status bar), app switcher, lock screen (swipe up). Works in portrait
+and landscape (n9-rotate switches the panel's mode; the layout follows the
+screen size). Window manager: openbox (apps maximised, no decorations).
+"""
+import os, re, subprocess, time, glob, threading
+os.environ["GTK_IM_MODULE"] = "gtk-im-context-simple"   # XIM in this process raised BadWindow when an Entry mapped
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gtk, Gdk, GLib, Gio, Pango
+gi.require_version("GdkX11", "3.0")
+from gi.repository import GdkX11  # noqa: F401  (get_xid)
+
+STATE_DIR = "/var/lib/n9"
+BAR_TOP, BAR_BOT = 44, 72
+def _load_css():
+    try:
+        return open("/usr/local/share/n9/theme.css", "rb").read()
+    except OSError:
+        return b"window { background: #000; color: #eee; }"
+
+
+CSS = _load_css()
+
+
+def run(*a, **kw):
+    try:
+        return subprocess.run(a, capture_output=True, text=True, timeout=kw.get("timeout", 5))
+    except Exception:
+        return subprocess.CompletedProcess(a, 1, "", "")
+
+
+def rd(path, default=""):
+    try:
+        return open(path).read().strip()
+    except OSError:
+        return default
+
+
+def wr(path, text):
+    try:
+        open(path, "w").write(text)
+        return True
+    except OSError:
+        return False
+
+
+def screen_size():
+    d = Gdk.Display.get_default()
+    m = d.get_monitor(0).get_geometry() if d.get_n_monitors() else None
+    return (m.width, m.height) if m else (480, 854)
+
+
+def backlight():
+    b = glob.glob("/sys/class/backlight/*")
+    return b[0] if b else None
+
+
+_OPEN = {}
+
+
+def open_inproc(modname, cls):
+    """Open one of our own apps inside this process (no second Python+GTK start)."""
+    w = _OPEN.get(modname + ":" + cls)
+    if w is not None and w.get_realized():
+        w.present(); return
+    import importlib, sys, time
+    t0 = time.time()
+    if "/usr/local/lib/n9" not in sys.path:
+        sys.path.insert(0, "/usr/local/lib/n9")
+    w = getattr(importlib.import_module(modname), cls)()
+    w.set_decorated(False)      # set before mapping: changing them on a mapped window killed the shell
+    w.maximize()                # the shell's own WM class is exempt from openbox's maximize rule
+    w.connect("destroy", lambda *_: _OPEN.pop(modname + ":" + cls, None))
+    w.start()
+    GLib.timeout_add(150, lambda: (w.maximize(), False)[1])   # openbox's rule for our WM class un-maximizes at map
+    print("opened %s in %.2fs" % (modname, time.time() - t0), flush=True)
+    _OPEN[modname + ":" + cls] = w
+
+
+# --------------------------------------------------------------------- status
+def battery():
+    for p in sorted(glob.glob("/sys/class/power_supply/*")):
+        if rd(p + "/type") == "Battery":
+            cap, st = rd(p + "/capacity"), rd(p + "/status")
+            if cap.isdigit():
+                return int(cap), st
+    return None, ""
+
+
+def wifi_state():
+    """('COMPLETED', ssid) when associated, ('DOWN', '') otherwise (no root needed)."""
+    ssid = run("iwgetid", "-r").stdout.strip()
+    if ssid:
+        return "COMPLETED", ssid
+    return ("SCANNING" if rd("/sys/class/net/wlan0/operstate") in ("dormant", "down", "up") else "OFF"), ""
+
+
+def ctl(*args):
+    return run("sudo", "-n", "/usr/local/sbin/n9-ctl", *args, timeout=15)
+
+
+def set_strut(win, top=0, bottom=0, width=480):
+    gw = win.get_window()
+    if gw is None:
+        return
+    xid = gw.get_xid()
+    v = [0, 0, top, bottom, 0, 0, 0, 0, 0, width - 1 if top else 0, 0, width - 1 if bottom else 0]
+    run("xprop", "-id", str(xid), "-f", "_NET_WM_STRUT_PARTIAL", "32c", "-set",
+        "_NET_WM_STRUT_PARTIAL", ",".join(map(str, v)))
+    run("xprop", "-id", str(xid), "-f", "_NET_WM_STRUT", "32c", "-set",
+        "_NET_WM_STRUT", ",".join(map(str, v[:4])))
+
+
+class StatusBar(Gtk.Window):
+    def __init__(self, shell):
+        super().__init__(type=Gtk.WindowType.TOPLEVEL)
+        self.shell = shell
+        self.set_type_hint(Gdk.WindowTypeHint.DOCK)
+        self.set_decorated(False)
+        self.set_app_paintable(False)
+        self.get_style_context().add_class("bar")
+        box = Gtk.Box()
+        box.set_margin_start(14); box.set_margin_end(14)
+        self.clock = Gtk.Label()
+        self.net = Gtk.Image(); self.bat = Gtk.Image(); self.pct = Gtk.Label()
+        for im in (self.net, self.bat):
+            im.set_pixel_size(26)
+        box.pack_start(self.clock, False, False, 0)
+        box.pack_end(self.pct, False, False, 0)
+        box.pack_end(self.bat, False, False, 4)
+        box.pack_end(self.net, False, False, 14)
+        ev = Gtk.EventBox(); ev.add(box)
+        ev.connect("button-release-event", lambda *a: shell.toggle_quick())
+        self.add(ev)
+        GLib.timeout_add_seconds(5, self.refresh)
+        self.refresh()
+
+    def refresh(self):
+        self.clock.set_text(time.strftime("%H:%M"))
+        cap, st = battery()
+        if cap is not None:
+            lvl = min(100, (cap + 5) // 10 * 10)
+            chg = "-charging" if st in ("Charging", "Full") else ""
+            name = "battery-level-100-charged-symbolic" if (lvl == 100 and chg) else "battery-level-%d%s-symbolic" % (lvl, chg)
+            self.bat.set_from_icon_name(name, Gtk.IconSize.LARGE_TOOLBAR)
+            self.pct.set_text("%d%%" % cap)
+        s, ssid = wifi_state()
+        if s == "COMPLETED":
+            q = 0
+            try:
+                q = int(float(open("/proc/net/wireless").read().splitlines()[2].split()[2]))
+            except Exception:
+                q = 50
+            lvl = "excellent" if q > 55 else "good" if q > 40 else "ok" if q > 25 else "weak"
+            self.net.set_from_icon_name("network-wireless-signal-%s-symbolic" % lvl, Gtk.IconSize.LARGE_TOOLBAR)
+        else:
+            self.net.set_from_icon_name("network-wireless-offline-symbolic", Gtk.IconSize.LARGE_TOOLBAR)
+        return True
+
+    def place(self, w, h):
+        self.resize(w, BAR_TOP)
+        self.move(0, 0)
+        set_strut(self, top=BAR_TOP, width=w)
+
+
+# ------------------------------------------------------------------- nav bar
+class NavBar(Gtk.Window):
+    def __init__(self, shell):
+        super().__init__(type=Gtk.WindowType.TOPLEVEL)
+        self.shell = shell
+        self.set_type_hint(Gdk.WindowTypeHint.DOCK)
+        self.set_decorated(False)
+        self.get_style_context().add_class("bar")
+        box = Gtk.Box(homogeneous=True)
+        for label, cb in (("◀", self.back), ("●", shell.go_home), ("▣", shell.show_switcher)):
+            b = Gtk.Button(label=label)
+            b.get_style_context().add_class("navbtn")
+            b.set_can_focus(False)
+            b.connect("clicked", lambda _b, f=cb: f())
+            box.pack_start(b, True, True, 0)
+        self.add(box)
+
+    def back(self):
+        for w in reversed(list(_OPEN.values())):  # newest first; our own apps handle back themselves
+            if w.get_visible() and getattr(w, "on_back", None) and w.on_back():
+                return
+        home = self.shell.home
+        apps = [l for l in run("wmctrl", "-l").stdout.splitlines() if " n9-shell" not in l and " n9 " in l]
+        if not apps and home.on_drawer():           # nothing open: back leaves the drawer
+            home.show_home(); return
+        run("xdotool", "key", "alt+Left")
+
+    def place(self, w, h):
+        self.resize(w, BAR_BOT)
+        self.move(0, h - BAR_BOT)
+        set_strut(self, bottom=BAR_BOT, width=w)
+
+
+# ------------------------------------------------------------- notifications
+class Notifier:
+    """Minimal org.freedesktop.Notifications server: keeps a list, shows a short toast."""
+
+    def __init__(self, shell):
+        self.shell = shell
+        self.items = []       # newest first: dict(id, app, summary, body, t)
+        self._next = 1
+        try:
+            import dbus, dbus.service
+            from dbus.mainloop.glib import DBusGMainLoop
+            DBusGMainLoop(set_as_default=True)
+            bus = dbus.SessionBus()
+            name = dbus.service.BusName("org.freedesktop.Notifications", bus, do_not_queue=True)
+            notifier = self
+
+            class Svc(dbus.service.Object):
+                @dbus.service.method("org.freedesktop.Notifications", in_signature="", out_signature="as")
+                def GetCapabilities(self):
+                    return ["body", "persistence"]
+
+                @dbus.service.method("org.freedesktop.Notifications", in_signature="susssasa{sv}i", out_signature="u")
+                def Notify(self, app, rid, icon, summary, body, actions, hints, timeout):
+                    return notifier.add(int(rid), str(app), str(summary), str(body))
+
+                @dbus.service.method("org.freedesktop.Notifications", in_signature="u")
+                def CloseNotification(self, nid):
+                    notifier.remove(int(nid))
+
+                @dbus.service.method("org.freedesktop.Notifications", in_signature="", out_signature="ssss")
+                def GetServerInformation(self):
+                    return ("n9-shell", "n9", "1", "1.2")
+
+            self._svc = Svc(bus, "/org/freedesktop/Notifications")
+            self._name = name
+        except Exception as e:
+            print("notifications unavailable:", e, flush=True)
+
+    def add(self, rid, app, summary, body):
+        nid = rid if rid else self._next
+        if not rid:
+            self._next += 1
+        self.items = [i for i in self.items if i["id"] != nid]
+        self.items.insert(0, dict(id=nid, app=app, summary=summary, body=body, t=time.time()))
+        self.items = self.items[:30]
+        self.shell.notifs_changed(self.items[0])
+        return nid
+
+    def remove(self, nid):
+        self.items = [i for i in self.items if i["id"] != nid]
+        self.shell.notifs_changed(None)
+
+    def clear(self):
+        self.items = []
+        self.shell.notifs_changed(None)
+
+
+class Toast(Gtk.Window):
+    def __init__(self):
+        super().__init__(type=Gtk.WindowType.TOPLEVEL)
+        self.set_type_hint(Gdk.WindowTypeHint.POPUP_MENU)
+        self.set_decorated(False); self.set_keep_above(True); self.set_accept_focus(False)
+        self.get_style_context().add_class("toast")
+        self.t = Gtk.Label(xalign=0.0); self.b = Gtk.Label(xalign=0.0)
+        self.t.get_style_context().add_class("toast-title"); self.b.get_style_context().add_class("sub")
+        self.b.set_ellipsize(Pango.EllipsizeMode.END); self.t.set_ellipsize(Pango.EllipsizeMode.END)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        for m in ("margin-top", "margin-bottom", "margin-start", "margin-end"):
+            box.set_property(m, 12)
+        box.pack_start(self.t, False, False, 0); box.pack_start(self.b, False, False, 0)
+        self.add(box); self._src = None
+
+    def pop(self, item, w):
+        self.t.set_text(item["summary"] or item["app"]); self.b.set_text(item["body"].replace("\n", " "))
+        self.resize(w - 24, 10); self.move(12, BAR_TOP + 8); self.show_all()
+        if self._src:
+            GLib.source_remove(self._src)
+        self._src = GLib.timeout_add_seconds(4, lambda: (self.hide(), False)[1])
+
+
+# ---------------------------------------------------------------------- home
+class DragScroll:
+    """Drag-to-scroll with a little inertia (evdev gives no touch events)."""
+
+    def __init__(self, sw, widget):
+        self.adj = sw.get_vadjustment()
+        self.y0 = self.v0 = None
+        self.vel = 0.0
+        self.last = (0, 0.0)
+        self.moved = False
+        widget.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
+                          Gdk.EventMask.POINTER_MOTION_MASK)
+        widget.connect("button-press-event", self.press)
+        widget.connect("motion-notify-event", self.motion)
+        widget.connect("button-release-event", self.release)
+
+    def press(self, w, e):
+        self.y0, self.v0, self.moved = e.y_root, self.adj.get_value(), False
+        self.last, self.vel = (e.y_root, time.time()), 0.0
+        return False
+
+    def motion(self, w, e):
+        if self.y0 is None:
+            return False
+        dy = e.y_root - self.y0
+        if abs(dy) > 12:
+            self.moved = True
+        if self.moved:
+            self.adj.set_value(max(0, min(self.v0 - dy, self.adj.get_upper() - self.adj.get_page_size())))
+            now = time.time()
+            dt = now - self.last[1]
+            if dt > 0:
+                self.vel = (self.last[0] - e.y_root) / dt
+            self.last = (e.y_root, now)
+            return True
+        return False
+
+    def release(self, w, e):
+        was = self.moved
+        self.y0 = None
+        if was and abs(self.vel) > 200:
+            self.fling()
+        return was
+
+    def fling(self):
+        def step():
+            self.vel *= 0.92
+            v = self.adj.get_value() + self.vel * 0.016
+            self.adj.set_value(max(0, min(v, self.adj.get_upper() - self.adj.get_page_size())))
+            return abs(self.vel) > 30
+        GLib.timeout_add(16, step)
+
+
+class Home(Gtk.Window):
+    def __init__(self, shell):
+        super().__init__(type=Gtk.WindowType.TOPLEVEL)
+        self.shell = shell
+        self.set_type_hint(Gdk.WindowTypeHint.DESKTOP)
+        self.set_decorated(False)
+        self.get_style_context().add_class("home")
+        self.sw = Gtk.ScrolledWindow()
+        self.sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.sw.set_kinetic_scrolling(False)
+        self.grid = Gtk.FlowBox()
+        self.grid.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.grid.set_homogeneous(True)
+        self.grid.set_min_children_per_line(3)
+        self.grid.set_max_children_per_line(8)
+        self.grid.set_row_spacing(6); self.grid.set_column_spacing(2)
+        self.grid.set_margin_top(10); self.grid.set_margin_bottom(10)
+        self.grid.set_margin_start(6); self.grid.set_margin_end(6)
+        self.ev = Gtk.EventBox(); self.ev.add(self.grid)
+        self.sw.add(self.ev)
+        self.drag = DragScroll(self.sw, self.ev)
+        self.stack = Gtk.Stack()
+        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.stack.set_transition_duration(120)
+        self.stack.add_named(self.build_home(), "home")
+        self.stack.add_named(self.sw, "drawer")
+        self.add(self.stack)
+        self.fill()
+        self.stack.set_visible_child_name("home")
+        self.update_clock()
+        GLib.timeout_add_seconds(10, self.update_clock)
+        # swipe down on the drawer (when scrolled to the top) returns to the home screen
+        self.ev.connect("button-press-event", self.drawer_press)
+        self.ev.connect("button-release-event", self.drawer_release)
+
+    # ---- home screen: clock, date, dock; swipe up (or tap the handle) opens the drawer
+    def build_home(self):
+        page = Gtk.EventBox(); page.get_style_context().add_class("wall"); page.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        top = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        top.set_margin_top(70); top.set_margin_start(24)
+        self.h_clock = Gtk.Label(xalign=0.0); self.h_clock.get_style_context().add_class("clock")
+        self.h_date = Gtk.Label(xalign=0.0); self.h_date.get_style_context().add_class("date")
+        top.pack_start(self.h_clock, False, False, 0); top.pack_start(self.h_date, False, False, 0)
+        box.pack_start(top, False, False, 0)
+        box.pack_start(Gtk.Box(), True, True, 0)
+        handle = Gtk.Button(label="⌃"); handle.get_style_context().add_class("handle")
+        handle.set_can_focus(False); handle.connect("clicked", lambda *_: self.show_drawer())
+        box.pack_start(handle, False, False, 0)
+        self.dock = Gtk.Box(homogeneous=True, spacing=6)
+        self.dock.set_margin_start(10); self.dock.set_margin_end(10); self.dock.set_margin_bottom(14)
+        self.dock.get_style_context().add_class("dock")
+        box.pack_start(self.dock, False, False, 0)
+        page.add(box)
+        page.connect("button-press-event", self.home_press)
+        page.connect("button-release-event", self.home_release)
+        self._y0 = None
+        return page
+
+    def home_press(self, w, e):
+        self._y0 = e.y_root
+        return False
+
+    def home_release(self, w, e):
+        if self._y0 is not None and self._y0 - e.y_root > 70:
+            self.show_drawer()
+        self._y0 = None
+        return False
+
+    def drawer_press(self, w, e):
+        self._dy0 = e.y_root if self.sw.get_vadjustment().get_value() <= 1 else None
+        return False
+
+    def drawer_release(self, w, e):
+        if getattr(self, "_dy0", None) is not None and e.y_root - self._dy0 > 150:
+            self.show_home()
+        self._dy0 = None
+        return False
+
+    def show_drawer(self):
+        self.sw.get_vadjustment().set_value(0)
+        self.stack.set_visible_child_name("drawer")
+
+    def show_home(self):
+        self.stack.set_visible_child_name("home")
+
+    def on_drawer(self):
+        return self.stack.get_visible_child_name() == "drawer"
+
+    def update_clock(self):
+        self.h_clock.set_text(time.strftime("%H:%M"))
+        self.h_date.set_text(time.strftime("%A, %-d %B"))
+        return True
+
+    def make_btn(self, a, size=64, label=True):
+        btn = Gtk.Button()
+        btn.get_style_context().add_class("app")
+        btn.set_can_focus(False)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        icon = a.get_icon()
+        img = Gtk.Image()
+        if icon is not None:
+            img.set_from_gicon(icon, Gtk.IconSize.DIALOG)
+        else:
+            img.set_from_icon_name("application-x-executable", Gtk.IconSize.DIALOG)
+        img.set_pixel_size(int(size * 0.62))
+        tile = Gtk.Box(); tile.set_halign(Gtk.Align.CENTER)       # uniform rounded tile behind every icon
+        tile.get_style_context().add_class("ico")
+        tile.set_size_request(size, size); img.set_halign(Gtk.Align.CENTER); img.set_valign(Gtk.Align.CENTER)
+        tile.pack_start(img, True, True, 0)
+        box.pack_start(tile, False, False, 0)
+        if label:
+            lab = Gtk.Label(label=a.get_display_name())
+            lab.set_ellipsize(Pango.EllipsizeMode.END)
+            lab.set_max_width_chars(11)
+            box.pack_start(lab, False, False, 0)
+        btn.add(box)
+        btn.connect("clicked", self.launch, a)
+        return btn
+
+    FAVORITES = (r"n9-settings", r"n9-store", r"epiphany", r"mpv|vlc", r"fingerterm|x-terminal|uxterm|xterm")
+
+    def fill_dock(self, apps_all):
+        for pat in self.FAVORITES:
+            for a in apps_all:
+                if re.search(pat, a.get_commandline() or ""):
+                    self.dock.pack_start(self.make_btn(a, 56, label=False), True, True, 0)
+                    break
+        self.dock.show_all()
+
+    def fill(self):
+        theme = Gtk.IconTheme.get_default()
+        hide = [l.strip() for l in rd("/etc/n9/hidden-apps").splitlines()
+                if l.strip() and not l.startswith("#")]
+        apps = [a for a in Gio.AppInfo.get_all() if a.should_show() and
+                not any(re.search(h, a.get_display_name()) for h in hide)]
+        seen, uniq = set(), []
+        for a in sorted(apps, key=lambda a: a.get_display_name().lower()):
+            if a.get_display_name() not in seen:
+                seen.add(a.get_display_name()); uniq.append(a)
+        apps = uniq
+        self.fill_dock(Gio.AppInfo.get_all())
+        for a in apps:
+            self.grid.add(self.make_btn(a))
+        self.grid.show_all()
+
+    def launch(self, btn, app):
+        if self.drag.moved:
+            return
+        inproc = {"/usr/local/bin/n9-settings": ("n9_settings", "Settings"), "/usr/local/bin/n9-store": ("n9_store", "Store")}
+        cmd = (app.get_commandline() or "").strip()
+        key = cmd.split(" ")[0]
+        if key == "/usr/local/bin/n9-app" and len(cmd.split()) > 1:
+            inproc[key] = ("n9_apps", cmd.split()[1])
+        if key in inproc:       # skip a second Python+GTK start (~2 s)
+            modname, cls = inproc[key]
+            try:
+                open_inproc(modname, cls)
+                return
+            except Exception as e:
+                print("in-process launch failed:", e, flush=True)
+        try:
+            app.launch([], None)
+        except GLib.Error as e:
+            print("launch failed:", e)
+
+    def place(self, w, h):
+        self.resize(w, h - BAR_TOP - BAR_BOT)
+        self.move(0, BAR_TOP)
+
+
+# ---------------------------------------------------------------- quick panel
+class Quick(Gtk.Window):
+    def __init__(self, shell):
+        super().__init__(type=Gtk.WindowType.TOPLEVEL)
+        self.shell = shell
+        self.set_type_hint(Gdk.WindowTypeHint.POPUP_MENU)
+        self.set_decorated(False)
+        self.get_style_context().add_class("panel")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        for s in ("margin-top", "margin-bottom", "margin-start", "margin-end"):
+            box.set_property(s, 16)
+        tiles = Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True)
+        self.t_wifi = self.tile("Wi-Fi", self.toggle_wifi)
+        self.t_rot = self.tile("Rotation", self.toggle_rot)
+        self.t_kb = self.tile("Keyboard", self.toggle_kb)
+        self.t_pwr = self.tile("Power…", self.power_menu)
+        for i, t in enumerate((self.t_wifi, self.t_rot, self.t_kb, self.t_pwr)):
+            tiles.attach(t, i % 2, i // 2, 1, 1)
+        box.pack_start(tiles, False, False, 0)
+        self.bright = self.slider("Brightness", 5, 255, self.on_bright)
+        self.vol = self.slider("Volume", 0, 100, self.on_vol)
+        box.pack_start(self.bright[0], False, False, 0)
+        box.pack_start(self.vol[0], False, False, 0)
+        self.info = Gtk.Label(); self.info.set_xalign(0)
+        box.pack_start(self.info, False, False, 0)
+        hdr = Gtk.Box(); hdr.pack_start(Gtk.Label(label="Notifications", xalign=0.0), True, True, 0)
+        clr = Gtk.Button(label="Clear"); clr.get_style_context().add_class("pill"); clr.get_style_context().add_class("dim")
+        clr.set_can_focus(False); clr.connect("clicked", lambda *_: shell.notifier.clear())
+        hdr.pack_end(clr, False, False, 0)
+        box.pack_start(hdr, False, False, 0)
+        self.nbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        nsw = Gtk.ScrolledWindow(); nsw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC); nsw.add(self.nbox)
+        box.pack_start(nsw, True, True, 0)
+        self.add(box)
+
+    def tile(self, text, cb):
+        b = Gtk.Button(label=text)
+        b.get_style_context().add_class("tile")
+        b.set_can_focus(False)
+        b.connect("clicked", lambda *_: cb())
+        return b
+
+    def slider(self, title, lo, hi, cb):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        lab = Gtk.Label(label=title); lab.set_xalign(0)
+        sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, lo, hi, 1)
+        sc.set_draw_value(False)
+        sc.connect("value-changed", cb)
+        box.pack_start(lab, False, False, 0)
+        box.pack_start(sc, False, False, 0)
+        return box, sc
+
+    def show_notifs(self, items):
+        for c in self.nbox.get_children():
+            self.nbox.remove(c)
+        if not items:
+            l = Gtk.Label(label="No notifications", xalign=0.0); l.get_style_context().add_class("sub")
+            self.nbox.pack_start(l, False, False, 6)
+        for n in items:
+            b = Gtk.Button(); b.get_style_context().add_class("tile"); b.set_can_focus(False)
+            v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            a = Gtk.Label(label=n["summary"] or n["app"], xalign=0.0)
+            c = Gtk.Label(label="%s · %s" % (n["app"], time.strftime("%H:%M", time.localtime(n["t"]))), xalign=0.0)
+            c.get_style_context().add_class("sub")
+            d = Gtk.Label(label=n["body"].replace("\n", " "), xalign=0.0); d.set_ellipsize(Pango.EllipsizeMode.END)
+            d.get_style_context().add_class("sub")
+            for w in (a, c, d):
+                v.pack_start(w, False, False, 0)
+            b.add(v); b.connect("clicked", lambda _b, i=n["id"]: self.shell.notifier.remove(i))
+            self.nbox.pack_start(b, False, False, 0)
+        self.nbox.show_all()
+
+    def refresh(self):
+        self.show_notifs(self.shell.notifier.items)
+        s, ssid = wifi_state()
+        self._mark(self.t_wifi, s == "COMPLETED")
+        self.t_wifi.set_label("Wi-Fi\n" + (ssid if s == "COMPLETED" else "off"))
+        self._mark(self.t_rot, not os.path.exists(STATE_DIR + "/rotation-lock"))
+        self.t_rot.set_label("Auto-rotate\n" + ("on" if not os.path.exists(STATE_DIR + "/rotation-lock") else "locked"))
+        bl = backlight()
+        if bl:
+            self.bright[1].handler_block_by_func(self.on_bright)
+            self.bright[1].set_value(int(rd(bl + "/brightness", "128")))
+            self.bright[1].handler_unblock_by_func(self.on_bright)
+        cap, st = battery()
+        ip = run("sh", "-c", "ip -4 -o addr show wlan0 | awk '{print $4}'").stdout.strip()
+        self.info.set_text("Battery %s%% %s   %s" % (cap if cap is not None else "?", st, ip))
+
+    def _mark(self, b, on):
+        ctx = b.get_style_context()
+        (ctx.add_class if on else ctx.remove_class)("on")
+
+    def toggle_wifi(self):
+        s, _ = wifi_state()
+        ctl("wifi", "off" if s == "COMPLETED" else "on")
+        GLib.timeout_add(1500, lambda: (self.refresh(), False)[1])
+
+    def toggle_rot(self):
+        ctl("rotlock", "off" if os.path.exists(STATE_DIR + "/rotation-lock") else "on")
+        self.refresh()
+
+    def toggle_kb(self):
+        run("sh", "-c", "pgrep -x onboard >/dev/null || (onboard &) ; "
+                        "dbus-send --type=method_call --dest=org.onboard.Onboard "
+                        "/org/onboard/Onboard/Keyboard org.onboard.Onboard.Keyboard.ToggleVisible")
+
+    # Slider callbacks must not block the GTK loop: debounce, then spawn detached.
+    def _debounce(self, key, fn):
+        old = getattr(self, "_deb", {}).get(key)
+        if old:
+            GLib.source_remove(old)
+        self.__dict__.setdefault("_deb", {})[key] = GLib.timeout_add(150, lambda: (fn(), False)[1])
+
+    def on_bright(self, sc):
+        v = str(int(sc.get_value()))
+        self._debounce("b", lambda: subprocess.Popen(
+            ["sudo", "-n", "/usr/local/sbin/n9-ctl", "brightness", v],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+
+    def on_vol(self, sc):
+        v = int(sc.get_value())
+        self._debounce("v", lambda: subprocess.Popen(
+            ["sh", "-c", "pactl set-sink-volume @DEFAULT_SINK@ %d%% || amixer -q sset Master %d%%" % (v, v)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+
+    def power_menu(self):
+        dlg = Gtk.MessageDialog(transient_for=None, modal=True, message_type=Gtk.MessageType.QUESTION,
+                                text="Power")
+        dlg.add_button("Cancel", 0); dlg.add_button("Restart", 1); dlg.add_button("Power off", 2)
+        dlg.set_keep_above(True)
+        r = dlg.run(); dlg.destroy()
+        if r == 1:
+            ctl("reboot")
+        elif r == 2:
+            ctl("poweroff")
+
+    def place(self, w, h):
+        self.resize(w, h - BAR_TOP - BAR_BOT)
+        self.move(0, BAR_TOP)
+
+
+# ---------------------------------------------------------------- app switcher
+class Switcher(Gtk.Window):
+    def __init__(self, shell):
+        super().__init__(type=Gtk.WindowType.TOPLEVEL)
+        self.shell = shell
+        self.set_type_hint(Gdk.WindowTypeHint.POPUP_MENU)
+        self.set_decorated(False)
+        self.get_style_context().add_class("panel")
+        self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        for s in ("margin-top", "margin-bottom", "margin-start", "margin-end"):
+            self.box.set_property(s, 14)
+        self.add(self.box)
+
+    ICONS = {"settings": "preferences-system", "store": "system-software-install", "calculator": "accessories-calculator",
+             "notes": "accessories-text-editor", "files": "system-file-manager", "clock": "appointment-soon",
+             "gallery": "image-x-generic", "music": "multimedia-audio-player"}
+
+    def icon_for(self, title, cls):
+        th = Gtk.IconTheme.get_default()
+        for cand in (self.ICONS.get(title.lower()), cls.split(".")[0].lower(), title.lower()):
+            if cand and th.has_icon(cand):
+                return cand
+        return "application-x-executable"
+
+    def gicon_for(self, title):
+        t = title.lower()
+        for a in Gio.AppInfo.get_all():
+            n = a.get_display_name().lower()
+            if n == t or (len(t) > 3 and (t.startswith(n) or n.startswith(t))):
+                return a.get_icon()
+        return None
+
+    def populate(self):
+        for c in self.box.get_children():
+            self.box.remove(c)
+        wins = []
+        for l in run("wmctrl", "-lx").stdout.splitlines():
+            p = l.split(None, 4)
+            if len(p) == 5 and p[1] != "-1" and not p[4].startswith("n9-shell"):
+                wins.append((p[0], p[2], p[4]))
+        top = Gtk.Box()
+        t = Gtk.Label(label="Recent apps" if wins else "No open apps", xalign=0.0); t.get_style_context().add_class("title")
+        top.pack_start(t, True, True, 0)
+        if wins:
+            ca = Gtk.Button(label="Close all"); ca.get_style_context().add_class("pill"); ca.get_style_context().add_class("dim")
+            ca.set_can_focus(False); ca.set_valign(Gtk.Align.CENTER)
+            ca.connect("clicked", lambda *_: ([self.close_win(w) for w, _c, _t in wins], self.hide()))
+            top.pack_end(ca, False, False, 14)
+        self.box.pack_start(top, False, False, 0)
+        for wid, cls, name in wins:
+            card = Gtk.Box(spacing=12); card.get_style_context().add_class("card")
+            card.set_margin_start(4); card.set_margin_end(4)
+            btn = Gtk.Button(); btn.get_style_context().add_class("app"); btn.set_can_focus(False)
+            inner = Gtk.Box(spacing=14); inner.set_margin_top(10); inner.set_margin_bottom(10)
+            gi_ = self.gicon_for(name)
+            img = Gtk.Image.new_from_gicon(gi_, Gtk.IconSize.DIALOG) if gi_ else \
+                Gtk.Image.new_from_icon_name(self.icon_for(name, cls), Gtk.IconSize.DIALOG)
+            img.set_pixel_size(48)
+            lab = Gtk.Label(label=name[:30], xalign=0.0)
+            inner.pack_start(img, False, False, 0); inner.pack_start(lab, True, True, 0)
+            btn.add(inner)
+            btn.connect("clicked", lambda _b, w=wid: (run("wmctrl", "-i", "-a", w), self.hide()))
+            x = Gtk.Button(label="✕"); x.get_style_context().add_class("app"); x.set_can_focus(False)
+            x.connect("clicked", lambda _b, w=wid: (self.close_win(w), self.hide()))
+            card.pack_start(btn, True, True, 0); card.pack_end(x, False, False, 8)
+            self.box.pack_start(card, False, False, 0)
+        self.box.show_all()
+
+    def close_win(self, wid):
+        run("wmctrl", "-i", "-c", wid)
+
+    def place(self, w, h):
+        self.resize(w, h - BAR_TOP - BAR_BOT); self.move(0, BAR_TOP)
+
+
+# ---------------------------------------------------------------- lock screen
+class Lock(Gtk.Window):
+    def __init__(self, shell):
+        super().__init__(type=Gtk.WindowType.TOPLEVEL)
+        self.shell = shell
+        self.set_decorated(False)
+        self.set_keep_above(True)
+        self.get_style_context().add_class("lock")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.set_valign(Gtk.Align.CENTER)
+        self.clock = Gtk.Label(); self.clock.get_style_context().add_class("clock")
+        self.date = Gtk.Label(); self.date.get_style_context().add_class("date")
+        hint = Gtk.Label(label="Swipe up to unlock"); hint.get_style_context().add_class("hint")
+        hint.set_margin_top(60)
+        self.nl = Gtk.Label(); self.nl.get_style_context().add_class("hint"); self.nl.set_margin_top(30)
+        self.nl.set_line_wrap(True); self.nl.set_justify(Gtk.Justification.CENTER)
+        for w in (self.clock, self.date, self.nl, hint):
+            box.pack_start(w, False, False, 0)
+        ev = Gtk.EventBox(); ev.add(box)
+        ev.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK)
+        self.y0 = None
+        ev.connect("button-press-event", lambda w, e: setattr(self, "y0", e.y_root))
+        ev.connect("button-release-event", self.release)
+        self.add(ev)
+        self.tick()
+        GLib.timeout_add_seconds(5, self.tick)
+
+    def tick(self):
+        self.clock.set_text(time.strftime("%H:%M"))
+        self.date.set_text(time.strftime("%A, %d %B"))
+        return True
+
+    def show_notifs(self, items):
+        self.nl.set_text("\n".join("%s: %s" % (i["app"], i["summary"]) for i in items[:3]))
+
+    def release(self, w, e):
+        if self.y0 is not None and self.y0 - e.y_root > 120:
+            self.hide()
+        self.y0 = None
+
+    def place(self, w, h):
+        self.resize(w, h); self.move(0, 0)
+
+
+# ----------------------------------------------------------------------- shell
+class Shell:
+    def __init__(self):
+        css = Gtk.CssProvider(); css.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css,
+                                                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        try:
+            import sys; sys.path.insert(0, "/usr/local/lib/n9"); import n9_theme; n9_theme.apply()
+        except Exception as e:
+            print("wallpaper:", e, flush=True)
+        self.status = StatusBar(self); self.nav = NavBar(self); self.home = Home(self)
+        self.notifier = Notifier(self); self.toast = Toast()
+        self.quick = Quick(self); self.switcher = Switcher(self); self.lock = Lock(self)
+        self.windows = [self.status, self.nav, self.home, self.quick, self.switcher, self.lock]
+        for w in (self.status, self.nav, self.home):
+            w.show_all()
+        scr = Gdk.Screen.get_default()
+        scr.connect("size-changed", lambda *_: self.layout())
+        scr.connect("monitors-changed", lambda *_: self.layout())
+        self.layout()
+        self.watch_display()
+        self.lock.show_all()
+        self.layout()
+
+    def notifs_changed(self, new):
+        self.quick.show_notifs(self.notifier.items); self.lock.show_notifs(self.notifier.items)
+        if new is not None and not self.lock.get_visible():
+            self.toast.pop(new, screen_size()[0])
+
+    def layout(self):
+        w, h = screen_size()
+        for win in self.windows:
+            win.place(w, h)
+        # openbox keeps apps clear of the bars through its margins (rc.xml)
+
+    def toggle_quick(self):
+        if self.quick.get_visible():
+            self.quick.hide()
+        else:
+            self.switcher.hide(); self.quick.refresh(); self.quick.show_all(); self.layout()
+            GLib.timeout_add_seconds(10, lambda: (self.quick.hide(), False)[1])
+
+    def go_home(self):
+        self.quick.hide(); self.switcher.hide()
+        for w in list(_OPEN.values()):          # home closes our own apps (frees RAM)
+            w.destroy()
+        self.home.show_home()
+        run("wmctrl", "-k", "on")
+
+    def show_switcher(self):
+        self.quick.hide()
+        if self.switcher.get_visible():
+            self.switcher.hide(); return
+        self.switcher.populate(); self.switcher.show_all(); self.layout()
+
+    # display state from mce: show the lock screen when the display goes off
+    def watch_display(self):
+        try:
+            import dbus
+            from dbus.mainloop.glib import DBusGMainLoop
+            DBusGMainLoop(set_as_default=True)
+            bus = dbus.SystemBus()
+            bus.add_signal_receiver(self.on_display, dbus_interface="com.nokia.mce.signal",
+                                    signal_name="display_status_ind")
+        except Exception as e:
+            print("no mce signals:", e)
+
+    def on_display(self, state):
+        if str(state) == "off":
+            self.quick.hide(); self.switcher.hide()
+            self.lock.show_all(); self.layout()
+
+
+def main():
+    Shell()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

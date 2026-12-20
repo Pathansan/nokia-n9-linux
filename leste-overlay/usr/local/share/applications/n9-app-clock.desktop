@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Clock
+Exec=/usr/local/bin/n9-app Clock
+Icon=appointment-soon
+Categories=Utility;

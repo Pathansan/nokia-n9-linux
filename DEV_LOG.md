@@ -1,0 +1,218 @@
+# Nokia N9 (RM-696) development log
+
+## Status, 2026-12-18 (Linux 6.6.164-dirty, Debian 12 Phosh, RAM-booted)
+
+| Subsystem | State | Notes |
+|---|---|---|
+| Boot | works, RAM-boot only | `tools/ram-boot.sh`; nothing is flashed, so a power-off returns to Harmattan |
+| Display, Phosh | works | software rendering (pixman); checked by screenshot, not by eye |
+| Touchscreen, volume keys, accelerometer | input devices present | not tested by hand |
+| USB network, SSH | works | 192.168.42.1 |
+| USB charging | works | +170 to +410 mA; `n9-charged` |
+| Battery percentage | works, estimate | from a generic Li-ion voltage table, not measured on this battery |
+| Wi-Fi | scans | joining a network is not tested |
+| Audio | stream runs, speaker amplifier switches on | not confirmed by ear; headphones and microphone not tested |
+| Clock | works | RTC ignores writes; `n9-clock` keeps an offset |
+| Bluetooth | broken | see below |
+| GPU acceleration | not started | needs the PowerVR SGX530 driver |
+| Suspend | disabled | not tested |
+| Modem, camera, GPS, FM radio | not started | |
+
+## Root causes fixed
+
+- **Phosh "session failed"**: upower.service needs user namespaces, the kernel had none; upowerd failed
+  and gsd-power crashed the session. Fixed with `CONFIG_USER_NS=y` and a `PrivateUsers=no` drop-in.
+- **No charging**: the TWL5031 BCC raises the bq24156's CD (charge disable) pin unless its watchdog is
+  kicked every few seconds (charger register 5 read 0x2c, CD_STATUS set). `n9-charged` kicks it and stops
+  charging outside 0-45 C, above 4.3 V, or if the gauge stops answering.
+- **Wi-Fi**: retail N9s have the WL1271 on SDIO (MMC3), not on McSPI4 like the N950.
+- **0 % battery**: the bq27521 has no state of charge; it is estimated from the open circuit voltage.
+- **twl4030_charger** drives TWL4030 registers the TWL5031 does not have: disabled in the device tree.
+- **/etc and 1,027 other paths owned by uid 1001**: `cp -a` of the CI checkout. Now `--no-preserve=ownership`.
+- **usb0 ifup failed**: the initramfs had already set the address; now `ip addr replace`.
+- **SSH host keys** were created in CI and shipped in a public artifact; new images create their own.
+
+## Open
+
+- **Bluetooth**: ti1273.bin loads, its last command switches to 3.69 Mbaud, then every HCI command times
+  out (0x1003 or 0x0c03). Tried without effect: 20/50 ms delays around the switch, keeping the wakeup line
+  high, not changing the host's speed. CTS is asserted. Next: trace the received bytes after the switch.
+- **Permanent boot**: Ubiboot or flashing the kernel partition; needs the owner's decision.
+- `build-kernel.sh` fails if `linux-src` has an older version of the patch applied: reset that tree first.
+
+## Sources
+
+Charging, SDIO, battery estimate and audio are based on <https://github.com/smatkovi/n950-maemo-leste>
+(kernel patches GPL-2.0, scripts MIT) and <https://github.com/smatkovi/n950-battery-rescue>.
+
+## GPU (PowerVR SGX530) - 2026-12-18, in progress
+
+- Decision (user): hardware GL is required (small games); any mobile-focused UI is fine, so Phosh/Wayland may be replaced by an X11 shell.
+- Kernel side builds: openpvrsgx driver (DDK 1.17.4948957) vendored in `gpu/`, integrated by `tools/add-pvrsgx.sh`, module `pvrsrvkm_omap3630_sgx530_125.ko`. Build: `out/builds/20261218-sgx/`.
+- Needed kernel changes: `SGX`, `SGX_DRM`, `SGX_OMAP=m`, `PREEMPT_VOLUNTARY` (driver requires a preemptible kernel), `EXPORT_SYMBOL(__vmalloc_node_range)`, `gpu@0` node under `sgx_module` (omap36xx.dtsi), SGX clock 195.2 MHz (omap3-n950-n9.dtsi). 6.6 compat edits to pvr-drv.c are listed in `gpu/README.md`.
+- NOT tested on hardware yet (phone stuck at the Ubiboot "selection failed" screen, no button to reset). Untested: module load, GPU probe, power domain without `prm_gfx` (6.6 has none for OMAP3).
+- Still to do: TI user space (`sgx-ddk-um-n950`, see ref/leste/sgx/build-deb.sh; closed source, check licence before bundling), Mesa pvr DRI loader, X11 mobile UI, GLES2 test.
+- Other open items from the same session: CPU boost (1 GHz OPP is turbo, off by default), app store (gnome-software), Ubiboot autoreboot patch (`ubi/ubiboot-02.menus.autoreboot.cpio`, not yet on phone).
+
+## Maemo Leste userland for GPU - 2026-12-18 (decision + prep, nothing run on the phone yet)
+
+- Decision (user): switch the userland to Maemo Leste (Hildon, OpenRC) so the SGX530 gets hardware GL. Phosh/Debian image stays as fallback.
+- Source: release `leste-n9-20261116` of smatkovi/n950-maemo-leste (pre-release by its author; claims display, GPU, Wi-Fi SDIO, charging, modem work on an N9; Bluetooth/FM not). Downloaded to ~/.cache/n9work/leste-n9/dl, sha256 verified.
+- `tools/prepare-leste-image.sh` builds `nokia-n9-leste.ext4` rootlessly: grows to 3 GiB, adds `leste-overlay/` (OpenRC `n950-usbnet` -> usb0 192.168.42.1, `n9-charged`), this kernel's modules, fresh SSH host keys (the release ships identical keys in every copy), root's authorized_keys, random root password in `<image>.root-password`.
+- initramfs now tries `nokia-n9-leste.ext4` first. Kernel with it: `out/builds/20261218-leste/zImage-dtb` (6.6.164 + SGX driver, PREEMPT_VOLUNTARY).
+- Why the earlier ubiboot test failed: Leste's notes say the stock and open-mode MeeGo kernels hang at the root mount after ubiboot's kexec; a patched kernel (`zImage_2.6.32.54-dfl61-20121301-mmcfix-nokia`, in the same release) is needed. The open-mode kernel and preinit_harmattan staged earlier on MeeGo's /boot and /sbin are therefore the wrong ones.
+- TI user-space licence (TI Text File License): binary redistribution allowed unmodified, TI devices only, licence text must accompany. The Leste image already contains them; nothing from TI is vendored in this repo.
+- Phone is stuck at ubiboot "Boot OS/kernel selection failed" (RAM-booted, no working power button, no software way out; waits for the battery to run flat).
+- Next: when the phone is back: copy the image to MyDocs/linux, RAM-boot `20261218-leste`, check `pvrsrvinit`, GLES2, Hildon; then CPU boost, app manager, ubiboot with the mmcfix kernel + autoreboot patch (`ubi/ubiboot-02.menus.autoreboot.cpio`).
+
+## Leste userland on 6.6.164 + SGX driver - first RAM-boot (2026-12-19)
+
+- Ubiboot: the "selection failed" error was the user tapping Harmattan entry 1 (`Image-2.6.32.54-fbconsole`), a kernel file that was never installed. Not a kexec hang. Only `zImage_2.6.32.54-openmode_l2fix` exists in `/boot`.
+- Patched menu archive (`ubiboot/n9-menu-reboot.patch`) installed via MyDocs/boot (`.orig` backups of cpio + conf on the phone, md5 d1e1a6eb.. / 18f7416a..). RAM-booted Ubiboot with telnet on for one test, ran `reboot2 s` by hand: phone back in MeeGo in about 30 s. Telnet then switched off again. Auto-restart after failure and the "i" tile restart are NOT yet tested.
+- Copied `nokia-n9-leste.ext4` (3 GiB, md5 f45db039..) to MyDocs/linux, checksum verified on the phone.
+- RAM-booted `out/builds/20261218-leste/zImage-dtb` (sha256 05b8601f..), nothing flashed. Kernel up, USB gadget up, but no IPv4 at 192.168.42.1: Leste's own usbnet config puts 192.168.42.2 on usb0 as well (clashes with the PC). Reached it over IPv6 link-local with the installed key.
+- Verified: pvrsrvkm loads, "UM DDK and KM DDK match [ OK ]", hildon-desktop maps pvr_dri.so + libGLESv2_PVR_MESA + libsrv_um (GPU compositing), Xorg uses omap_pvr EXA; wlcore/wl12xx loaded, wlan0 present (not yet associated); charging reports Charging and n9-charged runs; 282 MB RAM used; CPU ondemand at 800 MHz.
+- Seen, not yet fixed: drm_copy_field WARNING from pvrsrvinit (drm version string NULL), Xorg "failed to allocate 0x0 bo", AIGLX omap_dri.so missing (GLX falls back to swrast; EGL/GLES path is the PVR one), iio-sensor-proxy crashed, Bluetooth firmware nokia/ti1273.bin missing.
+- Open: remove duplicate usb0 address, touch lag during first boot (load ~7 from indexer), Wi-Fi test, GLES benchmark (no GL tools installed yet, needs network), wake gesture, app store.
+
+## Landscape panel, Leste Hildon on GPU, phosh GPU spike (2026-12-19)
+
+- Black bars / cut-off Hildon: not a kernel scanout error (plane was 480x854 at 0,0). Hildon is landscape-only; Leste runs the N9 landscape 854x480 with the PANEL turning the picture (DCS address mode 0x60 = MX|MV, partial mode on the 854 visible rows). My 6.6 port had pyrenees as 480x854 with no address mode. Added `address_mode`/`partial` to `panel-dsi-cm.c` (patch regenerated, 17 files). Real scanout read with `DRM GETFB + PRIME mmap` (X root screenshots via xwd do NOT show the GPU-composited picture).
+- Noise stripe along one edge (user photo): the panel has 864 lines of memory, 854 shown; without partial mode the unwritten lines are scanned. Fix added (SET_PARTIAL_ROWS + ENTER_PARTIAL_MODE), build `out/builds/20261219-landscape2` (sha256 373252d1..), NOT yet tested on the phone.
+- Touch: Atmel reports portrait 0..479 x 0..853. Landscape mapping x'=touchY, y'=479-touchX (CTM `0 1 0 -1 0 1 0 0 1`), not yet applied/verified.
+- mce keeps the touchscreen inhibited while blanked (`/sys/class/input/input0/inhibited`), so touch cannot wake; `req_tklock_mode_change unlocked` over D-Bus does turn the display on. Double-tap wake service still to build.
+- Wi-Fi: wlcore degrades after a drop (auth timeouts until `ip link set wlan0 down/up`); AP also deauths on inactivity with power save on. Added `n9-wifi` (wpa_cli hook: DHCP + power off) and `n9-wifi-watch` (cycles the interface after 3 bad checks) to `leste-overlay/`. Network saved in the phone's wpa_supplicant.conf (hashed PSK, not in repo).
+- PHOSH GPU SPIKE (negative): PowerVR EGL works on GBM (GLES2, win surfaces, EGL_WL_bind_wayland_display) but has no EGL_EXT_image_dma_buf_import. phoc 0.46 / wlroots 0.18 refuses to create its GLES2 renderer ("EGL_EXT_image_dma_buf_import not supported"). So phosh cannot composite on the SGX without a custom renderer path (e.g. EGL_MESA_drm_image) in wlroots. Weston's gbm/gl-renderer would fit this EGL but phosh needs phoc's layer-shell.
+
+## 2026-12-19 — Rotation-capable panel, portrait X11 phone shell (live-tested, RAM-boot)
+- Kernel `out/builds/20261219-rotate/`: panel-dsi-cm offers 480x854 (native) and 854x480 modes; MADCTL follows the mode, partial mode removes the noise stripe. Verified by user: both orientations aligned.
+- Shell: openbox + `n9-shell` (GTK3: status bar, nav bar, app grid, quick settings, switcher, lock) + onboard, in `leste-overlay/`. Rendered correctly on the real scanout.
+- Services added: n9-wifi (+watch), n9-touchwake, n9-rotate (enabled). Session switch `n9-session-select n9` run on the phone.
+- Installed on phone: epiphany, mpv, yt-dlp, gnome-software (~160 MB; root image has ~1.1 GB free).
+- NOT verified: real touch-to-wake double tap, touch matrices after rotation, accelerometer axes (phone only tested flat), onboard keyboard, Wi-Fi after cold boot, boot into the n9 session. Reboot from Leste lands in MeeGo and needs an SDK-mode tap.
+
+## 2026-12-19 (later) — Cheip-style look, Settings and Store
+- Evaluated Cheip OS: its shell is a smithay Wayland compositor on Qualcomm MDP, store = Waydroid; not portable to SGX530/OMAP3. Decision (user): keep our X11 shell, copy the look (black, lime accent #c6f432, pill/rounded tiles).
+- New: `usr/local/share/n9/theme.css` (shared), `n9-settings` (Wi-Fi scan/connect, display, rotation, sound, battery, storage, apps, about), `n9-store` (apt search/install/remove, featured list), `n9-ctl` actions wifi-scan/connect/forget, apt-install/remove/update (input validated, sudoers unchanged).
+- Verified on phone: both apps render on the real scanout; `n9-ctl apt-install/remove` and `wifi-scan` work as user. Not verified with a real finger: scrolling, Wi-Fi connect dialog + keyboard, Install button.
+- GNOME Software still segfaults (libgobject hash lookup after PackageKit start); Store replaces it for now.
+
+## 2026-12-19 (night) — Home screen, app drawer, first-party apps
+- Shell: home page (clock/date, dock, swipe-up handle) + app drawer (grid); ◀ leaves drawer, ● returns home and closes in-process apps. Status bar uses symbolic icons.
+- Apps run inside the shell process (`lib/n9/*.py`, launched via `open_inproc`): Settings, Store, Calculator, Notes, Files, Clock (stopwatch/timers), Gallery, Music (mpv). Opening is ~0.5–0.8 s instead of 2–5 s.
+- Bugs found+fixed: in-process launcher in wrong class (silent fallback to external launch); openbox rule un-maximizes our WM class at map (re-maximize after map); Entry in the shell process crashed with BadWindow under XIM (GTK_IM_MODULE=gtk-im-context-simple); nav ◀ now calls the app's on_back().
+- Verified by scripted taps + real-scanout screenshots: drawer, Calculator layout/keys, Settings→Wi-Fi→back→close, Store open/back, no shell crash in that sequence. Not verified with a finger.
+- Deployed live only; `leste-overlay/` has everything but no image rebuild yet.
+- Shell (later): notification server (org.freedesktop.Notifications) + toast + shade list + lock-screen summary; gradient wallpaper; app switcher as cards with close/close-all; uniform rounded icon tiles; 120 ms crossfade home<->drawer. Scripted smoke test (drawer, Calculator, switcher, home, shade) passed with no shell crash. Real touch-wake and tilt-rotate remain unverified (need the user).
+
+## 2026-12-19 — Camera bring-up (first look)
+- Kernel `out/builds/20261219-camera/` adds VIDEO_CCS (module), V4L2_FLASH_LED_CLASS, VIDEO_AD5820 (module); NOT RAM-booted yet. Matching .ko files saved there.
+- Loaded ccs/ccs-pll/v4l2-flash-led-class into the running kernel: the rear sensor on i2c 1-0010 probes ("smia", sensor 00-0125 rev 4, module 10-4242-0204, no quirks; optional `ccs/*.fw` firmware not present). omap3_isp exposes video0-6 but no /dev/media0 and no v4l-subdev nodes, even after reloading omap3_isp, so the ISP's async notifier is not completing. Next: find what the ISP is still waiting for (second endpoint? flash/lens subdev?), check `media-ctl`, then capture a frame.
+- Front camera: no node in the DT; unknown sensor — not started.
+- Camera (later): the ISP media graph only appears after `leds-as3645a` is rebuilt with V4L2_FLASH_LED_CLASS (the sensor's async notifier waits for the flash subdev). Graph: smiapp pixel_array/binner/scaler (3572x2464 SRGGB10) -> CSI2a -> CCDC -> /dev/video2 (RG10). Per-fd format: set the format in the same process that streams (v4l2-ctl cannot, ENUM_FMT is empty; use /tmp/capture.py-style ioctls with 32-bit struct sizes).
+- Result: sensor streams (frame counter increments ~8 fps via i2c), but the ISP CSI2 receiver sees nothing: no CSI2 IRQs, CCDC stop timeout. Next: lane mapping (N9 DT says data-lanes <1 3>, upstream N950 uses <3 1>), polarity, CSIPHY power. A module-parameter lane sweep was started, but killing it mid-rmmod left omap3_isp stuck (refcount -1); a reboot is needed to clear it. Debug instrumentation saved as `out/builds/20261219-camera/camera-debug.patch` (+ dbg .ko); linux-src restored to clean.
+- Wallpaper picker (Settings > Wallpaper, `lib/n9/n9_theme.py`, stored in ~/.config/n9/wallpaper) rendered on the host with an offscreen GTK window; not yet deployed to the phone (phone unreachable: hung in shutdown, waiting for battery drain).
+- Built `out/builds/20261219-camera-lanes31/` (same as 20261219-camera but N9 csi2a `data-lanes = <3 1>`); DT source restored to <1 3>.
+
+## n9-shell project, Phase 1 (host-side, phone offline)
+- New `n9-shell/` project: event-driven services (power via UPower or kernel uevents, network via rtnetlink, audio via `pactl subscribe`, backlight sysfs, Gio-based freedesktop notification server), 6 unit tests (private D-Bus session) passing, `build.sh test|stage|package` (stage copies into `leste-overlay/usr/local/lib/n9shell`, package writes `out/n9-shell-0.2.0.tar.gz`). `ARCHITECTURE.md` records the X11/GTK3 vs Wayland/GTK4 reasoning and the brief-to-N9 mapping.
+- The legacy shell (`usr/local/bin/n9-shell`) still runs the UI; Phases 2-5 migrate it onto the services module by module. Nothing of this is deployed or tested on the phone yet.
+- Watchdog safeguards prepared (not deployed): `n9-watchdog` service (userspace feeder, left armed on kill so a hung shutdown resets in 30 s), `etc/sysctl.d/90-n9-hung.conf`; kernels rebuilt with DETECT_HUNG_TASK + panic (`out/builds/20261219-camera2*`).
+
+## n9-shell phases 2-5 (host-only, phone offline)
+- Phase 2: `ui/statusbar.py`, `ui/navbar.py` (DOCK windows + struts), event-driven; rendered offscreen OK.
+- Phase 3: `ui/launcher.py` (Gio.AppInfo list, search, 4-app dock).
+- Phase 4: `ui/shade.py` (tiles, debounced brightness/volume, notification cards, tap to dismiss), `ui/gestures.py`.
+- Phase 5: `ui/lock.py` (scrypt-hashed PIN, 0600 file, 5 tries then 30 s lockout), `ui/switcher.py` (cards, swipe/✕ close, Close all), `app.py` wiring, packaged as `out/n9-shell-0.2.0.tar.gz`.
+- 11 unit tests pass (`n9-shell/build.sh test`). NOT yet run on the phone: the legacy `usr/local/bin/n9-shell` is still what runs there; switching to `python3 -m n9shell.app` needs on-device testing (idle RAM target <150 MB).
+- Kernels with hung-task/softlockup panic saved: out/builds/20261219-camera2 (lanes <1 3>) and -camera2-lanes31 (<3 1>); RAM-boot untested.
+- tools/phone-return.sh: 'check' (read-only: wedged modules, D-state, dmesg) then 'safeguards' (deploys n9-watchdog + hung-task sysctl). Untested until the phone is back.
+
+## Phone back (after battery disconnect, case opened for power button)
+- MeeGo came up in Storage mode (0421:0518), then SDK mode (0421:0519) on the same cable. Host reached it by adding 192.168.2.14/24 through NetworkManager (`nmcli con mod ... +ipv4.addresses`), no sudo. MeeGo needs `-o HostKeyAlgorithms=+ssh-rsa`; reboot is `devel-su -c /sbin/reboot`.
+- Started `tools/ram-boot.sh` (watcher) first, then rebooted MeeGo -> NOLO -> RAM-boot of out/builds/20261219-rotate (known-good). Leste up in ~1 min. Leste image intact (4095 MiB).
+- `phone-return.sh check`: no wedged modules, no D-state tasks. Wi-Fi associated on cold boot; shell auto-started after reboot; real scanout shows the home screen, battery 76% charging.
+- Watchdog finding: `dsme` already holds /dev/watchdog0 (OMAP) and /dev/watchdog1 (TWL4030), so my n9-watchdog could not open it ("crashed"). Removed it from the phone and runlevel. The repo copies (`n9-watchdog`, its init script) stay unused. hung-task sysctl does not exist on the rotate kernel; it needs the camera2 kernels.
+- n9-wifi-watch now runs DHCP itself if associated without an address (cold boot missed the wpa_cli CONNECTED event). Verified: 10.0.0.63, internet ok.
+- Mistake fixed: my first n9-wifi-watch edit lost its trailing `sleep 20`, so the loop spun and cycled wlan0 down/up every ~2 s (Wi-Fi dead, wpa_supplicant gone). Fixed (sleep restored), wpa_supplicant started by hand, Wi-Fi back (10.0.0.63). Lesson: `sh -n` passes a busy loop; read the loop shape before deploying, and never `pkill -f <name>` inside an ssh command string (matches itself).
+- Deployed to phone (old copies in /root/*.bak): n9-shell, n9_theme.py, n9_settings.py. Shell starts locked (lock screen on boot); swipe-up unlocks. Stray Onboard window was visible after restart; hid via D-Bus Hide.
+
+## Camera on camera2 kernel (lanes <1 3>)
+- camera2 kernel (hung-task/softlockup panic active: hung_task_panic=1, 60 s) needs its own module tree: the image's modules gave "disagrees about version of symbol module_layout" (even cfg80211). Built `out/builds/20261219-camera2/modroot` (make modules_install, config identical for the lanes31 variant) and swapped it into the phone: /lib/modules/6.6.164-dirty.old = camera2-incompatible previous tree (for the rotate kernel), .rotate = copy of the same. To boot `rotate` again: swap those directories back and depmod.
+- Pipeline works with the stock omap3-isp + ccs modules. STREAMON needs the video width 3568 (CCDC output is 16-px aligned). Frames never arrive: "CCDC stop timeout", no CSI2 interrupts. Same as before => lane order or CSIPHY still wrong. Scripts: tools/n9-cam-test.sh, tools/n9-cam-grab.py. No hang this time.
+- Next: RAM-boot camera2-lanes31 (<3 1>), same test.
+
+## Cheip shell (Rust/Slint) on the N9, and the sound card fix
+- Earlier note "Cheip's shell is not portable to the SGX530" was wrong. Its `desktop` feature (winit + FemtoVG, GLES2) runs as an X11 window, and its Wayland compositor is protocol-only (the shell draws the windows, shared memory buffers work). `cheip-n9/` is a modified copy, GPL-3 (see N9-CHANGES.md).
+- Cross build: `~/.cache/n9work/cheipbuild/{Containerfile,build.sh}` (Debian trixie, armhf, Cortex-A8). 480x854 at scale 1.3333 = 360x640 points, exactly the size the UI is designed for.
+- Bridges in leste-overlay: `usr/local/lib/cheip/bin/{nmcli,doas,amixer}`, `usr/libexec/cheip/cheip-helper` (sudoers: only this file), `usr/bin/cheip-web` (upstream's WebKitGTK engine), `usr/local/bin/cheip-session-n9` (falls back to n9-session after 3 quick crashes).
+- Sound: "Missing dma channel for stream: 1" -> no sound card at all. Cause: 32 sDMA channels exhausted, 18 held by four empty McSPI controllers. Fix: mcspi1-4 disabled in omap3-n9.dts; `etc/local.d/05-n9-sound.start` unbinds them on older kernels. Verified: card registered, PipeWire plays to the speaker sink. Boot image with the fixed DTB: out/builds/20261219-daily (not booted yet).
+- Screen off through backlight `bl_power=4` leaves the touch controller awake (inhibited=0), unlike mce blanking: basis for double tap to wake.
+- Camera lane sweep stopped after c2d13p000 and c2d31p000: no CSI2 activity in any of the 4 variants tried.
+
+## 2026-12-19 (late): Cheip's frame rate, the frozen screen, always-on display
+
+- **Tool:** `tools/glprof/` (LD_PRELOAD frame profiler, live draw knock-out, shader swap). Enable for a boot through `/run/cheip-debug.env`. Slint's own FPS log was misleading; the shell draws through GLX, not EGL.
+- **Cause of 1-2 fps:** femtovg's fragment shader does two highp matrix products, a discard and biased texture reads per pixel: 125 ms for one full-screen rectangle on the SGX530. A trivial shader gave 21 fps for the same UI.
+- **Fix:** patched femtovg (see `cheip-n9/N9-CHANGES.md`); all 384 shader variants pass glslangValidator. Window after 8-11 s (was 19-23). Real gestures on a live screen: home 6.4, pages 6.5, shade 6.9, settings 8.1, scroll 12.7 fps (before: 1-2).
+- **Still to do for smoothness:** about 30-75 ms per frame is spent in the draw phase (CPU and GPU waits not separated yet); overdraw; FBO switches on page turns (12 a frame).
+- **Frozen panel:** with 400 ms+ GPU frames, X logged `PVR2DQueryBlitsComplete ... Blit not complete`, then stopped updating the scanout; restarting the shell does not help. Do NOT kill Xorg: dsme runs it with `dsmetool -r` (reset on exit). Rebooted; no such error since.
+- **Cold boot verified** with `out/builds/20261219-daily` (watcher started before `reboot`, no taps): Cheip auto-starts, sound card registers, Wi-Fi gets an address.
+- **Always-on display:** works; one frame a minute, brightness 204 -> 30 -> 204, double tap wakes. Battery cost NOT measured (phone on the charger). No pocket detection: APDS990x driver is not built or described in the DT.
+- Backlight files stayed root-only after a cold boot (`06-cheip.start` did not take effect); now set by `91-n9-backlight.rules`. The rule was tested by a trigger, not yet by a reboot.
+
+### Second pass on speed (r3)
+
+- `/etc/local.d/*.start` never ran at boot: this image has no OpenRC `local` service. New `etc/boot.d/60-n9-local` runs them from rc.local's hook (run by hand, not yet seen across a reboot). This also explains the root-only backlight.
+- CPU governor was `ondemand` and fell to 300 MHz between frames. `cheip-helper ui on|off` now switches performance/ondemand with the screen. 1 GHz is not offered by this kernel (OPP not enabled for the chip's bin); not forced.
+- Wallpaper was 720x1280 minified every frame: now pre-scaled. Gestures (fps, r2 -> r3): home 6.4 -> 8.8, pages 6.5 -> 9.0, shade 6.9 -> 11.5, unshade 9.0 -> 15.4. Forced steady redraw: home 80 -> 68 ms, Clock app 46 ms. Present path alone: es2gears full screen 58 fps.
+- Next: ~35-40 ms a frame is spent even with no GL draws (CPU); page turns use 11 FBO switches a frame; opening Settings has a 160 ms draw phase.
+- **Frozen panel, reproduced:** another full-screen GL window opening and closing (es2gears) leaves X drawing into a buffer the CRTC no longer scans out. Cure without reboot: `xrandr --output DSI-1 --off; --auto`, now done by `cheip-session-n9` before each shell start. Root cause in the omap X driver not fixed.
+- Do not leave forced-redraw tests running: the battery passed 45 C and n9-charged paused charging (resumes at 42 C).
+
+### Third pass: r4-r6, always-on toggle (2026-12-19, late evening)
+
+- **Always-on display toggle** was only in a generic list that is never shown. Now in Settings > Display & touch. Checked on the phone: shown, switches, saved in `data.json`. Not checked: that "off" leaves the screen fully dark (test was interrupted).
+- **Why page turns redrew everything:** every home icon bound `pressed` to the shared press index, so each touch marked all of them dirty and ran a 420 ms animation from 1 to 1. Also `visible:` bound to a moving `x`/`y` dirties a cached layer at every step. Both now go through `changed` callbacks. Hero widget, widgets, dock, status bar, quick settings and settings pages are cached and only moved.
+- fps r3 -> r4: home 8.8 -> 12.6, pages 9.0 -> 13.8 (about 20 while moving), settings 5.2 -> 9.8; shade fell 11.5 -> 6.1, fix is in r5. r6, one run: home 16.8, pages 17.3, shade 11.6, unshade 15.9, scroll 10.1, opening Settings 5.6 (r4 gave 9.8; cause not looked at).
+- `n9-touchwake` read every touch while the screen was lit (6 % CPU in swipes); now idle then.
+- r6 hides what the N9 lacks: Phone, Messages, Android pages, Cheip system update, five quick tiles. Flashlight tile allowed by `92-n9-torch.rules`.
+- Browser checked: keyboard, address, page (example.org) work; WebKit draws on the CPU ("Unable to create a GL context").
+- rustc needs about 9 GB for the shell crate; earlyoom killed it twice. Use `J=3 --config profile.release.package.cheip-shell.codegen-units=40`.
+- `dpkg` had lost the file lists of 34 packages (w-z; already so in the release image as far as seen). Rebuilt with `tools/repair-dpkg-lists.sh`, zlib1g by hand; `dpkg --audit` is clean.
+- **Seen once:** "Address Hole seen by MPU at address 40736cb8", a shell process died with a bus error, phone at 44 C under load. Only case in all logs. Watch for it.
+
+## Single-OS plan (nothing flashed or erased so far)
+
+Goal from the owner: Cheip as the only system, one partition. Order chosen so that every step can be undone until the last:
+
+1. Backup on this computer: `tools/backup-phone.sh` -> `backup/emmc-20261219/` (partition table, MeeGo root, home, MyDocs files). `mtd4` has unreadable blocks and is never written by us.
+2. RAM-boot `out/builds/20261219-rescue` and `-solo` (new `configs/initramfs-init`: partition labelled `cheip`, else today's image file; rescue shell on USB; stops in rescue after 4 starts that never reach the desktop, `n9-rescue` asks for it).
+3. Flash ONLY the kernel partition with `-solo`. MeeGo's files stay. Proves starting without a computer; undo by flashing the old kernel back (`backup/mtd-20261218/mtd2`).
+4. `tools/install-solo.sh install ... ERASE-MEEGO` from the rescue kernel. No way back to MeeGo except from the backups.
+
+- The old initramfs used a busybox without `telnetd`: its fallback shell could never have opened. Now Debian's busybox-static.
+- Runlevel is always 2 (no charger-only mode), so plugging in a charger should start the system. To be proven at step 3.
+
+- Steps 1 and 2 done: backups complete (MeeGo root image passes e2fsck), rescue shell reached over USB, installer rehearsed into the phone's RAM disk, `-solo` started Cheip with Wi-Fi, sound, backlight and torch rights, and cleared `boot-tries`.
+- Android (Waydroid) asked for by the owner: `tools/build-android-kernel.sh` builds a kernel with binder, PSI and veth (`-n9a`, own modules). Doubtful on this phone: no open SGX driver for the container, so Android would draw on one 800 MHz core. Try after the single-partition move (space). No flashing without the owner's yes.
+
+## 2026-12-20: Android-ready kernel passed; permanent flash REFUSED by the bootloader
+
+- `out/builds/20261219-android` (6.6.164-n9a-dirty, binder/PSI/veth) RAM-booted and passed `kcheck.sh a`. Wi-Fi drops once about 60 s after joining at nearly every start, on every kernel (12 starts in the logs), so not a regression. Cause unknown.
+- `tools/nolo-catch.sh`: catches the bootloader's ~1 s USB window reliably; replaces `ram-boot.sh`, which missed it twice.
+- Owner approved flashing the kernel area only. One attempt: `nolo-catch.sh 120 -m kernel:.../zImage-dtb -f -r`. Image sent, then `NOLO_FLASH_IMAGE` failed at once with "Flashing failed" (not a timeout) and no text in NOLO's error log.
+- Nothing was written: mtd2 md5 `bc59e6a5...` from MeeGo and from Cheip = `backup/mtd-20261218/mtd2.raw.gz`. MeeGo still starts.
+- Cause not proven. The documented N9 command uses Nokia's `flasher` with the stock firmware file (`-a firmware.bin -k zImage --flash-only=kernel -f -R`); no source found of 0xFFFF flashing an N9 kernel. Upstream 0xFFFF has no later fix in `nolo.c`.
+- mtd2 from Cheip: 16 MB, writable, 4096-byte pages, 256 KB blocks, 0 bad blocks. Header: "NOLO!img", 02 at offset 8, little-endian kernel length at 16 (0x2a6a80 for stock), kernel at 0x1000. `mtd-utils` not installed on the phone.
+- Waiting for the owner: write mtd2 from Cheip (different method from the one approved), or Nokia's flasher. Phone is running the same kernel from RAM meanwhile.
+
+### Solved: kernel permanently flashed with Nokia's own method
+
+- Why NOLO refused: on the N9 the bootloader does not write the kernel. Nokia's flasher loads an "APE algorithm" (a small flashing system) from the stock firmware, then writes through that. 0xFFFF skips this step.
+- Flasher 3.12.1 amd64 from archives.catnet.dk (sha256 c1b613952a..., same as Arch's AUR package). Firmware `DFL61_HARMATTAN_40.2012.21-3_PR_LEGACY_001-OEM1-958_ARM.bin` from archive.org item NokiaN9-059j203Rm-696NdtCentralEuropeBlack16gb (md5 53fcefc0...). Both in `~/.cache/n9work/` (`nokflasher/`, `fw/`).
+- `tools/fiasco-extract.py main.bin ape-algo OUT` takes out only the flashing part; `tools/nokia-flasher.sh` runs the flasher sandboxed with only that and the kernel, so stock bootloader/rootfs images cannot be written. Start it first (it waits), then restart the phone:
+  `tools/nokia-flasher.sh out/builds/20261219-android/zImage-dtb -a ape-algo -k kernel --flash-only=kernel -f -R -v` -> Success.
+- Back to MeeGo's kernel: same command with `backup/meego-kernel-mtd2.bin` (not tried).
+- Checked: kernel read back from mtd2 = built file (sha256 1795e088...). Phone starts Cheip alone (SSH about 2 min after restart). kcheck ok.
+- mtd0 and mtd3 unchanged. mtd1 (config): 4 empty pages filled (kernel-ver and sw-release-ver blanked, 2 sec-info-cfg entries); mtd5 (moslo): 7 empty blocks got UBI headers. No existing page changed. Copies: `backup/mtd-20261220-postflash/`.

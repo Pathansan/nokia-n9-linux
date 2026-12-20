@@ -1,0 +1,5 @@
+#!/sbin/openrc-run
+description="Keep N9 display from blanking"
+command=/usr/local/sbin/n9-keepawake
+command_background=true
+pidfile=/run/n9-keepawake.pid

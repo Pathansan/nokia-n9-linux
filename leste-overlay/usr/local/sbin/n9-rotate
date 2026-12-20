@@ -1,0 +1,99 @@
+#!/usr/bin/python3
+"""n9-rotate: auto-rotate for the N9.
+
+The panel turns the picture itself (kernel panel-dsi-cm offers 480x854 and
+854x480 and sets the DCS address mode per mode), so rotating is a RandR mode
+switch plus a touchscreen coordinate matrix. The orientation comes from the
+lis3lv02d accelerometer. Config: /etc/n9-rotate.conf (key=value):
+  invert_x / invert_y   -1 to flip an axis of the accelerometer
+  landscape_matrix      touch matrix for the landscape mode
+  portrait_matrix       touch matrix for the portrait mode
+Rotation lock: the file /var/lib/n9/rotation-lock exists.
+"""
+import os, re, subprocess, time
+
+POS = "/sys/devices/platform/lis3lv02d/position"
+LOCK = "/var/lib/n9/rotation-lock"
+STATE = "/run/n9-orientation"
+OUT = "DSI-1"
+TOUCH = "Atmel maXTouch Touchscreen"
+CONF = {"invert_x": "1", "invert_y": "1",
+        "portrait_matrix": "1 0 0 0 1 0 0 0 1",
+        "landscape_matrix": "0 1 0 -1 0 1 0 0 1"}
+MODES = {"portrait": "480x854", "landscape": "854x480"}
+
+def load_conf():
+    try:
+        for line in open("/etc/n9-rotate.conf"):
+            m = re.match(r"\s*([a-z_]+)\s*=\s*(.*?)\s*$", line)
+            if m:
+                CONF[m.group(1)] = m.group(2)
+    except OSError:
+        pass
+
+def x_env():
+    for f in sorted(os.listdir("/tmp")):
+        if f.startswith("serverauth."):
+            os.environ["XAUTHORITY"] = "/tmp/" + f
+    os.environ["DISPLAY"] = ":0"
+
+def sh(*a):
+    return subprocess.run(a, capture_output=True, text=True)
+
+def apply(orient):
+    x_env()
+    r = sh("xrandr", "--output", OUT, "--mode", MODES[orient])
+    if r.returncode:
+        return False
+    ids = sh("xinput", "list", "--id-only", TOUCH).stdout.split()
+    for i in ids:
+        sh("xinput", "set-prop", i, "Coordinate Transformation Matrix",
+           *CONF[orient + "_matrix"].split())
+    try:
+        open(STATE, "w").write(orient + "\n")
+    except OSError:
+        pass
+    return True
+
+def read_pos():
+    try:
+        m = re.match(r"\((-?\d+),(-?\d+),(-?\d+)\)", open(POS).read().strip())
+        return tuple(int(v) for v in m.groups())
+    except (OSError, AttributeError):
+        return None
+
+def main():
+    load_conf()
+    sx, sy = int(CONF["invert_x"]), int(CONF["invert_y"])
+    cur = None
+    cand, since = None, 0.0
+    os.makedirs("/var/lib/n9", exist_ok=True)
+    while True:
+        time.sleep(0.4)
+        if os.path.exists(LOCK):
+            continue
+        p = read_pos()
+        if not p:
+            continue
+        x, y, z = p[0] * sx, p[1] * sy, p[2]
+        # flat on a table: keep what we have
+        if abs(z) > 800 and abs(x) < 400 and abs(y) < 400:
+            cand = None
+            continue
+        want = None
+        if abs(y) > 650 and abs(y) > abs(x) * 1.6:
+            want = "portrait" if y > 0 else None      # upside-down portrait: no mode for it
+        elif abs(x) > 650 and abs(x) > abs(y) * 1.6:
+            want = "landscape"
+        if want is None or want == cur:
+            cand = None
+            continue
+        if want != cand:
+            cand, since = want, time.time()
+        elif time.time() - since > 0.8:
+            if apply(want):
+                cur = want
+            cand = None
+
+if __name__ == "__main__":
+    main()

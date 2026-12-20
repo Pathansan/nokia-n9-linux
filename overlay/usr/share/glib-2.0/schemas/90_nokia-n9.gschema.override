@@ -1,0 +1,4 @@
+# Suspend is untested on the N9 and its worn side buttons may not wake it.
+[org.gnome.settings-daemon.plugins.power]
+sleep-inactive-ac-type='nothing'
+sleep-inactive-battery-type='nothing'

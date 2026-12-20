@@ -1,0 +1,5 @@
+#!/bin/sh
+# 800 MHz is the top OPP; ondemand ramps too slowly for UI. No quality impact.
+echo performance > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
+vm=/proc/sys/vm/swappiness; echo 40 > $vm
+echo 8192 > /proc/sys/vm/min_free_kbytes

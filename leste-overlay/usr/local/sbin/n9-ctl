@@ -1,0 +1,47 @@
+#!/bin/sh
+# n9-ctl: the few root actions the phone shell needs (run through sudo)
+case "$1" in
+wifi)
+	if [ "$2" = on ]; then
+		wpa_cli -i wlan0 enable_network all >/dev/null; wpa_cli -i wlan0 reconnect >/dev/null
+	else
+		wpa_cli -i wlan0 disable_network all >/dev/null; wpa_cli -i wlan0 disconnect >/dev/null
+	fi ;;
+brightness)
+	case "$2" in ''|*[!0-9]*) exit 1;; esac
+	[ "$2" -ge 5 ] && [ "$2" -le 255 ] || exit 1
+	for b in /sys/class/backlight/*; do echo "$2" > "$b/brightness"; done
+	mkdir -p /var/lib/n9; echo "$2" > /var/lib/n9/brightness ;;
+rotlock)
+	mkdir -p /var/lib/n9
+	if [ "$2" = on ]; then : > /var/lib/n9/rotation-lock; else rm -f /var/lib/n9/rotation-lock; fi ;;
+wifi-results) wpa_cli -i wlan0 scan_results | tail -n +2 ;;
+wifi-scan)
+	wpa_cli -i wlan0 scan >/dev/null 2>&1; sleep 3
+	wpa_cli -i wlan0 scan_results | tail -n +2 ;;
+wifi-connect)
+	# n9-ctl wifi-connect SSID [PSK]  (PSK on stdin line 2 is safer; arg kept simple)
+	ssid="$2"; psk="$3"
+	[ -n "$ssid" ] || exit 1
+	id=$(wpa_cli -i wlan0 add_network | tail -1)
+	wpa_cli -i wlan0 set_network "$id" ssid "\"$ssid\"" >/dev/null
+	if [ -n "$psk" ]; then wpa_cli -i wlan0 set_network "$id" psk "\"$psk\"" >/dev/null
+	else wpa_cli -i wlan0 set_network "$id" key_mgmt NONE >/dev/null; fi
+	wpa_cli -i wlan0 enable_network "$id" >/dev/null
+	wpa_cli -i wlan0 select_network "$id" >/dev/null
+	wpa_cli -i wlan0 save_config >/dev/null ;;
+wifi-forget)
+	wpa_cli -i wlan0 list_networks | tail -n +2 | while read id name rest; do
+		[ "$name" = "$2" ] && wpa_cli -i wlan0 remove_network "$id" >/dev/null
+	done; wpa_cli -i wlan0 save_config >/dev/null ;;
+apt-install)
+	case "$2" in *[!a-zA-Z0-9.+:-]*|'') exit 1;; esac
+	DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$2" ;;
+apt-remove)
+	case "$2" in *[!a-zA-Z0-9.+:-]*|'') exit 1;; esac
+	DEBIAN_FRONTEND=noninteractive apt-get remove -y "$2" ;;
+apt-update) apt-get update ;;
+reboot) sync; reboot ;;
+poweroff) sync; poweroff ;;
+*) echo "usage: n9-ctl wifi on|off | brightness N | rotlock on|off | reboot | poweroff"; exit 1 ;;
+esac

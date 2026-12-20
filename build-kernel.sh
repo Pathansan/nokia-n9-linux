@@ -27,6 +27,9 @@ if [ -f "${PATCH_FILE}" ]; then
     fi
 fi
 
+# PowerVR SGX530 kernel driver (vendored in gpu/, kept out of the patch file)
+"${WORK_DIR}/tools/add-pvrsgx.sh" "${SRC_DIR}"
+
 export ARCH=arm
 export CROSS_COMPILE=arm-linux-gnueabihf-
 
@@ -53,6 +56,7 @@ make omap2plus_defconfig
     --module SND_SOC \
     --module SND_SOC_OMAP_MCBSP \
     --module SND_SOC_TWL4030 \
+    --module SND_SOC_NOKIA_N950 \
     --module SND_SOC_TLV320DAC33 \
     --module SND_SOC_TPA6130A2 \
     --module BT_HCIUART_NOKIA \
@@ -68,8 +72,10 @@ make omap2plus_defconfig
     --enable ARM_APPENDED_DTB \
     --enable ARM_ATAG_DTB_COMPAT \
     --enable ARM_ATAG_DTB_COMPAT_CMDLINE_EXTEND \
-    --set-str CMDLINE "console=tty0 ignore_loglevel omap_wdt.early_enable=1 omap_wdt.timer_margin=30" \
+    --set-str CMDLINE "console=tty0 ignore_loglevel omap_wdt.early_enable=1 omap_wdt.timer_margin=30 panic=10" \
     --enable CMDLINE_EXTEND \
+    --enable USER_NS \
+    --module WLCORE_SDIO \
     --enable DEVTMPFS \
     --enable DEVTMPFS_MOUNT \
     --enable EXT4_FS \
@@ -83,6 +89,12 @@ make omap2plus_defconfig
     --enable DRM \
     --enable DRM_FBDEV_EMULATION \
     --enable DRM_OMAP \
+    --enable SGX \
+    --enable PVRSGX_1_17_4948957 \
+    --enable SGX_DRM \
+    --module SGX_OMAP \
+    --disable PREEMPT_NONE \
+    --enable PREEMPT_VOLUNTARY \
     --enable DRM_PANEL_DSI_CM \
     --enable FRAMEBUFFER_CONSOLE \
     --enable TOUCHSCREEN_ATMEL_MXT \

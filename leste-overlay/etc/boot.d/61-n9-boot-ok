@@ -1,0 +1,16 @@
+#!/bin/sh
+# The startup script counts starts in /var/lib/n9/boot-tries and stops in rescue
+# mode after four that never got to the desktop. Clear it once the shell has
+# been up for 30 seconds.
+(
+    i=0
+    while [ $i -lt 60 ]; do
+        p=$(pgrep -x cheip-shell | head -n 1)
+        if [ -n "$p" ]; then
+            sleep 30
+            if [ -d "/proc/$p" ]; then rm -f /var/lib/n9/boot-tries; sync; exit 0; fi
+        fi
+        sleep 5; i=$((i + 1))
+    done
+) >/dev/null 2>&1 &
+exit 0

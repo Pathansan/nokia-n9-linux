@@ -1,0 +1,13 @@
+#!/bin/sh
+# The N9's RTC ticks but ignores writes, so keep the real time as an offset to it.
+F=/var/lib/n9-clock/offset
+R=/sys/class/rtc/rtc0/since_epoch
+[ -r "$R" ] || exit 0
+case "$1" in
+restore) [ -s "$F" ] && date -s "@$(( $(cat "$R") + $(cat "$F") ))" >/dev/null ;;
+save)
+	# Never store a clock that was not set (earlier than this script).
+	[ "$(date +%s)" -gt 1797500000 ] || exit 0
+	mkdir -p "${F%/*}" && echo "$(( $(date +%s) - $(cat "$R") ))" > "$F.new" && mv "$F.new" "$F" ;;
+*) echo "usage: $0 restore|save" >&2; exit 2 ;;
+esac

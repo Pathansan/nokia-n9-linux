@@ -1,0 +1,11 @@
+[Unit]
+Description=Nokia N9 USB battery charging
+ConditionPathExists=/dev/i2c-1
+
+[Service]
+ExecStart=/usr/local/sbin/n9-charged
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
