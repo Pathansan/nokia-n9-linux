@@ -1,20 +1,22 @@
 diff --git a/arch/arm/boot/dts/ti/omap/omap3-n9.dts b/arch/arm/boot/dts/ti/omap/omap3-n9.dts
-index a3cf3f443..d496553d5 100644
+index a3cf3f443..400ca96b1 100644
 --- a/arch/arm/boot/dts/ti/omap/omap3-n9.dts
 +++ b/arch/arm/boot/dts/ti/omap/omap3-n9.dts
-@@ -13,6 +13,59 @@
+@@ -13,6 +13,61 @@
  / {
  	model = "Nokia N9";
  	compatible = "nokia,omap3-n9", "ti,omap3630", "ti,omap3";
 +
 +	/*
-+	 * The bq27521 has no usable state of charge, so it is estimated from
-+	 * this generic 4.20 V Li-ion table (not measured on the N9's BV-5JW).
++	 * The bq27521 has no usable state of charge, so it is counted from
++	 * the current and the 1450 mAh of the BV-5JW, and corrected with this
++	 * generic 4.20 V Li-ion table (not measured on the BV-5JW).
 +	 */
 +	battery: battery {
 +		compatible = "simple-battery";
 +		device-chemistry = "lithium-ion";
 +		voltage-max-design-microvolt = <4200000>;
++		charge-full-design-microamp-hours = <1450000>;
 +		ocv-capacity-celsius = <25>;
 +		ocv-capacity-table-0 =
 +			<4186000 100>, <4126000 95>, <4078000 90>,
@@ -62,7 +64,7 @@ index a3cf3f443..d496553d5 100644
  };
  
  &i2c2 {
-@@ -82,3 +135,145 @@ &twl_keypad {
+@@ -82,3 +137,145 @@ &twl_keypad {
  			 MATRIX_KEY(7, 8, KEY_VOLUMEDOWN)
  			 >;
  };
@@ -648,10 +650,18 @@ index 6b3f4d664..607d32bd1 100644
  	{},
  };
 diff --git a/drivers/power/supply/bq27xxx_battery.c b/drivers/power/supply/bq27xxx_battery.c
-index 79c7cbc85..d9ac70f79 100644
+index 79c7cbc85..68c7983ad 100644
 --- a/drivers/power/supply/bq27xxx_battery.c
 +++ b/drivers/power/supply/bq27xxx_battery.c
-@@ -711,6 +711,8 @@ static enum power_supply_property bq27521_props[] = {
+@@ -44,6 +44,7 @@
+ 
+ #include <linux/device.h>
+ #include <linux/devm-helpers.h>
++#include <linux/math64.h>
+ #include <linux/module.h>
+ #include <linux/mutex.h>
+ #include <linux/param.h>
+@@ -711,6 +712,8 @@ static enum power_supply_property bq27521_props[] = {
  	POWER_SUPPLY_PROP_PRESENT,
  	POWER_SUPPLY_PROP_VOLTAGE_NOW,
  	POWER_SUPPLY_PROP_CURRENT_NOW,
@@ -660,7 +670,7 @@ index 79c7cbc85..d9ac70f79 100644
  	POWER_SUPPLY_PROP_TEMP,
  	POWER_SUPPLY_PROP_TECHNOLOGY,
  };
-@@ -1866,6 +1868,63 @@ static int bq27xxx_battery_current_and_status(
+@@ -1866,6 +1869,140 @@ static int bq27xxx_battery_current_and_status(
  	return 0;
  }
  
@@ -668,23 +678,106 @@ index 79c7cbc85..d9ac70f79 100644
 + * Some gauges (the bq27521 as the Nokia N950 and N9 use it) give voltage
 + * and current but no state of charge: on those phones Harmattan's battery
 + * daemon kept the books. With a monitored-battery that has an OCV table,
-+ * estimate the charge from the open circuit voltage instead, taking the
-+ * cell's internal resistance off the measured voltage, and smooth it: one
-+ * reading under load is off by tens of percent.
++ * count the charge that flows in and out, and use the
++ * open circuit voltage (measured voltage less the drop over the internal
++ * resistance) to find the starting point and to correct the count slowly.
 + */
 +static unsigned int ocv_resistance_mohm = 200;
 +module_param(ocv_resistance_mohm, uint, 0644);
 +MODULE_PARM_DESC(ocv_resistance_mohm,
 +	"battery internal resistance in mOhm for the OCV based state of charge");
++static unsigned int ocv_full_mah = 1450;
++module_param(ocv_full_mah, uint, 0644);
++MODULE_PARM_DESC(ocv_full_mah,
++	"battery capacity in mAh if the device tree gives no design capacity");
 +
 +/* the estimate is only trusted for low/critical after this many readings */
 +#define BQ27XXX_OCV_MIN_SAMPLES		3
 +
++/* bq27xxx_ocv_step: begin (tests/battery-estimate runs this on a computer) */
++#define BQ27XXX_OCV_REST_MA		50	/* below: voltage is nearly the OCV */
++#define BQ27XXX_OCV_LOAD_MA		200
++#define BQ27XXX_OCV_CV_MV		4150	/* charger holds the voltage */
++#define BQ27XXX_OCV_SETTLE_MS		(5 * 60 * 1000)
++#define BQ27XXX_OCV_MAX_STEP_MS		(10 * 60 * 1000)
++#define BQ27XXX_OCV_PPM_PER_PCT		10000
++
++/*
++ * One reading: ocv_pct is what the voltage says, curr the current in mA
++ * (positive while charging), dt_ms the time since the previous reading.
++ */
++static void bq27xxx_ocv_step(struct bq27xxx_ocv_state *st, int ocv_pct,
++			     int volt, int curr, unsigned int dt_ms, int full_mah)
++{
++	int target = ocv_pct * BQ27XXX_OCV_PPM_PER_PCT;
++	bool charging = curr >= BQ27XXX_OCV_REST_MA;
++	int load = charging ? INT_MAX : abs(curr);
++	unsigned int tau_ms;
++	s64 soc;
++
++	/*
++	 * Start from the voltage. The first reading may be taken under load or,
++	 * worse, while charging: take a calmer one if it comes soon, and after
++	 * a start on the charger the first one without charge current.
++	 */
++	if (st->samples &&
++	    (st->anchor_ma == INT_MAX || st->age_ms < BQ27XXX_OCV_SETTLE_MS) &&
++	    load < st->anchor_ma)
++		st->samples = 0;
++	if (!st->samples) {
++		st->soc_ppm = target;
++		st->anchor_ma = load;
++		st->samples = 1;
++		return;
++	}
++
++	dt_ms = min_t(unsigned int, dt_ms, BQ27XXX_OCV_MAX_STEP_MS);
++	if (st->age_ms < BQ27XXX_OCV_SETTLE_MS)
++		st->age_ms += dt_ms;
++	if (st->samples < INT_MAX)
++		st->samples++;
++
++	/* mA * ms / (mAh * 3600000) in ppm = mA * ms * 5 / (mAh * 18) */
++	soc = st->soc_ppm;
++	if (full_mah > 0)
++		soc += div_s64((s64)curr * dt_ms * 5, full_mah * 18);
++
++	/*
++	 * Near empty the voltage falls steeply and tells more than the count.
++	 * Otherwise trust it less the more current flows (times chosen with
++	 * tests/battery-estimate, for 150 to 450 mOhm and 1200 to 1450 mAh).
++	 */
++	if (!charging && (ocv_pct <= 5 || soc <= 5 * BQ27XXX_OCV_PPM_PER_PCT))
++		tau_ms = 2 * 60 * 1000;
++	else if (abs(curr) < BQ27XXX_OCV_REST_MA)
++		tau_ms = 5 * 60 * 1000;
++	else if (charging && volt >= BQ27XXX_OCV_CV_MV)
++		tau_ms = 20 * 60 * 1000;
++	else if (!charging && abs(curr) < BQ27XXX_OCV_LOAD_MA)
++		tau_ms = 60 * 60 * 1000;
++	else
++		tau_ms = 4 * 60 * 60 * 1000;
++
++	/*
++	 * A charge current lifts the voltage by more than the resistance
++	 * explains, so until the charger holds the voltage it only gives an
++	 * upper limit: it must not pull the count up.
++	 */
++	if (!charging || volt >= BQ27XXX_OCV_CV_MV || target < soc)
++		soc += div_s64((target - soc) * dt_ms, tau_ms + dt_ms);
++
++	st->soc_ppm = clamp_t(s64, soc, 0, 100 * BQ27XXX_OCV_PPM_PER_PCT);
++}
++/* bq27xxx_ocv_step: end */
++
 +static int bq27xxx_battery_ocv_capacity(struct bq27xxx_device_info *di)
 +{
-+	int last = di->ocv_capacity < 0 ? -ENODATA :
-+		   clamp(DIV_ROUND_CLOSEST(di->ocv_capacity, 100), 0, 100);
-+	int volt, curr, ocv, cap, weight;
++	struct bq27xxx_ocv_state *st = &di->ocv;
++	int last = !st->samples ? -ENODATA :
++		   DIV_ROUND_CLOSEST(st->soc_ppm, BQ27XXX_OCV_PPM_PER_PCT);
++	int volt, curr, ocv, cap, full_mah;
++	ktime_t now;
++	s64 dt_ms;
 +
 +	volt = bq27xxx_read(di, BQ27XXX_REG_VOLT, false);
 +	curr = bq27xxx_read(di, BQ27XXX_REG_AI, false);
@@ -699,32 +792,26 @@ index 79c7cbc85..d9ac70f79 100644
 +	cap = power_supply_batinfo_ocv2cap(di->ocv_info, ocv, 25);
 +	if (cap < 0)
 +		return last;
-+	if (di->ocv_capacity < 0)
++
++	now = ktime_get_boottime();
++	dt_ms = min_t(s64, ktime_ms_delta(now, di->ocv_time), BQ27XXX_OCV_MAX_STEP_MS);
++	if (!st->samples)
 +		dev_info(di->dev, "first OCV estimate %d %% (%d mV, %d mA, OCV %d mV)\n",
 +			 cap, volt, curr, ocv / 1000);
-+	if (di->ocv_samples < INT_MAX)
-+		di->ocv_samples++;
++	full_mah = di->ocv_info->charge_full_design_uah / 1000;
++	if (full_mah <= 0)
++		full_mah = min(ocv_full_mah, 10000U);
++	bq27xxx_ocv_step(st, cap, volt, curr, dt_ms, full_mah);
++	di->ocv_time = now;
 +	di->ocv_discharging = curr < 0;
 +
-+	/* trust readings near rest more; start from the first one */
-+	if (abs(curr) < 50)
-+		weight = 500;
-+	else if (abs(curr) < 200)
-+		weight = 250;
-+	else
-+		weight = 100;
-+	if (di->ocv_capacity < 0)
-+		di->ocv_capacity = cap * 100;
-+	else
-+		di->ocv_capacity += (cap * 100 - di->ocv_capacity) * weight / 1000;
-+
-+	return clamp(DIV_ROUND_CLOSEST(di->ocv_capacity, 100), 0, 100);
++	return DIV_ROUND_CLOSEST(st->soc_ppm, BQ27XXX_OCV_PPM_PER_PCT);
 +}
 +
  static void bq27xxx_battery_update_unlocked(struct bq27xxx_device_info *di)
  {
  	union power_supply_propval status = di->last_status;
-@@ -1885,7 +1944,10 @@ static void bq27xxx_battery_update_unlocked(struct bq27xxx_device_info *di)
+@@ -1885,7 +2022,10 @@ static void bq27xxx_battery_update_unlocked(struct bq27xxx_device_info *di)
  			cache.time_to_full = bq27xxx_battery_read_time(di, BQ27XXX_REG_TTF);
  
  		cache.charge_full = bq27xxx_battery_read_fcc(di);
@@ -736,7 +823,7 @@ index 79c7cbc85..d9ac70f79 100644
  		if (di->regs[BQ27XXX_REG_AE] != INVALID_REG_ADDR)
  			cache.energy = bq27xxx_battery_read_energy(di);
  		di->cache.flags = cache.flags;
-@@ -1969,7 +2031,28 @@ static int bq27xxx_battery_capacity_level(struct bq27xxx_device_info *di,
+@@ -1969,7 +2109,28 @@ static int bq27xxx_battery_capacity_level(struct bq27xxx_device_info *di,
  {
  	int level;
  
@@ -754,7 +841,7 @@ index 79c7cbc85..d9ac70f79 100644
 +			return di->cache.capacity;
 +		if (di->cache.capacity >= 100)
 +			level = POWER_SUPPLY_CAPACITY_LEVEL_FULL;
-+		else if (!di->ocv_discharging || di->ocv_samples < BQ27XXX_OCV_MIN_SAMPLES)
++		else if (!di->ocv_discharging || di->ocv.samples < BQ27XXX_OCV_MIN_SAMPLES)
 +			level = POWER_SUPPLY_CAPACITY_LEVEL_NORMAL;
 +		else if (di->cache.capacity <= 2)
 +			level = POWER_SUPPLY_CAPACITY_LEVEL_CRITICAL;
@@ -766,11 +853,10 @@ index 79c7cbc85..d9ac70f79 100644
  		if (di->cache.flags & BQ27000_FLAG_FC)
  			level = POWER_SUPPLY_CAPACITY_LEVEL_FULL;
  		else if (di->cache.flags & BQ27000_FLAG_EDVF)
-@@ -2175,6 +2258,19 @@ int bq27xxx_battery_setup(struct bq27xxx_device_info *di)
+@@ -2175,6 +2336,18 @@ int bq27xxx_battery_setup(struct bq27xxx_device_info *di)
  		return dev_err_probe(di->dev, PTR_ERR(di->bat),
  				     "failed to register battery\n");
  
-+	di->ocv_capacity = -1;
 +	if (di->regs[BQ27XXX_REG_SOC] == INVALID_REG_ADDR) {
 +		struct power_supply_battery_info *info;
 +
@@ -817,17 +903,40 @@ index 09d17e20f..de00858aa 100644
  	return devm_watchdog_register_device(dev, wdt);
  }
 diff --git a/include/linux/power/bq27xxx_battery.h b/include/linux/power/bq27xxx_battery.h
-index 7c8d65414..457e661b2 100644
+index 7c8d65414..4e726448e 100644
 --- a/include/linux/power/bq27xxx_battery.h
 +++ b/include/linux/power/bq27xxx_battery.h
-@@ -78,6 +78,11 @@ struct bq27xxx_device_info {
+@@ -2,6 +2,7 @@
+ #ifndef __LINUX_BQ27X00_BATTERY_H__
+ #define __LINUX_BQ27X00_BATTERY_H__
+ 
++#include <linux/ktime.h>
+ #include <linux/power_supply.h>
+ 
+ enum bq27xxx_chip {
+@@ -59,6 +60,14 @@ struct bq27xxx_reg_cache {
+ 	int health;
+ };
+ 
++/* state of charge kept in software, for gauges without a register for it */
++struct bq27xxx_ocv_state {
++	int soc_ppm;		/* estimate in 1/1000000 of full */
++	int samples;		/* readings since the starting point, 0 = none yet */
++	int anchor_ma;		/* load when the starting point was taken */
++	unsigned int age_ms;	/* time since the first reading, up to a limit */
++};
++
+ struct bq27xxx_device_info {
+ 	struct device *dev;
+ 	int id;
+@@ -78,6 +87,11 @@ struct bq27xxx_device_info {
  	struct list_head list;
  	struct mutex lock;
  	u8 *regs;
 +	/* gauges without a state of charge register: estimate it from the OCV */
 +	struct power_supply_battery_info *ocv_info;
-+	int ocv_capacity;	/* filtered estimate in 1/100 %, -1 = none yet */
-+	int ocv_samples;	/* readings that went into it */
++	struct bq27xxx_ocv_state ocv;
++	ktime_t ocv_time;	/* of the last reading */
 +	bool ocv_discharging;	/* current of the last reading < 0 */
  };
  

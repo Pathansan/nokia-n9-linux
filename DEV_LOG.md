@@ -38,7 +38,7 @@
   out (0x1003 or 0x0c03). Tried without effect: 20/50 ms delays around the switch, keeping the wakeup line
   high, not changing the host's speed. CTS is asserted. Next: trace the received bytes after the switch.
 - **Permanent boot**: Ubiboot or flashing the kernel partition; needs the owner's decision.
-- `build-kernel.sh` fails if `linux-src` has an older version of the patch applied: reset that tree first.
+- ~~`build-kernel.sh` fails if `linux-src` has an older version of the patch applied~~: fixed, `tools/apply-kernel-patch.sh` swaps the older version for the new one and stops if the tree has changes of your own.
 
 ## Sources
 
@@ -280,3 +280,28 @@ Battery, found on the way, open:
 - Screen off, USB plugged: the CPU is 88 % idle but stays in C1; deeper states are hardly used.
 
 Also open: the on-screen keyboard covers GNOME Calculator's keys.
+
+## 2026-12-20: Battery percentage counts the current (done on a computer, NOT yet on the phone)
+
+Why the gauge read too high while charging: the driver patch moved the percentage 10-50 % of the way to a voltage-based
+guess at every reading (about every 5 s). The guess takes off the drop over an assumed 200 mOhm; if the real value is higher, a
+charge current makes it read high, a load makes it read low. In the simulation 450 mOhm gives 20-27 points too much while
+charging, like the 57 % / 31 % seen on the phone (so the real resistance may be near that; not measured).
+
+Now (`bq27xxx_ocv_step` in `patches/nokia-n9-display-touch.patch`): the measured current is counted against the battery's 1450 mAh.
+The voltage gives the starting point and slow corrections: 5 min at rest, 1 h under 200 mA, 4 h above, 2 min at 5 % or less. While
+charging it can only lower the count, until the charger holds the voltage. After a start on the charger the first reading without
+charge current becomes the new starting point.
+
+- `tests/battery-estimate/run.sh` takes this code out of the patch and runs it against a simulated battery (150-450 mOhm, 1200 and
+  1450 mAh). Worst error over all runs: 14 points, was 31. With exactly 200 mOhm the old way was as good or better.
+- Compiled for ARM with the options of `build-kernel.sh` (6.6.164, -Werror): the two bq27xxx modules and `omap3-n9.dtb` only, no full kernel.
+- An aged battery holds less than 1450 mAh: the count then lags by that share until the voltage corrects it.
+
+To test on the phone (no flashing needed: both modules fall back to 1450 mAh with the old device tree). They must come from the
+tree and config of the running kernel:
+1. Keep copies of `bq27xxx_battery.ko` and `bq27xxx_battery_i2c.ko`, put in the new ones, `depmod`, restart. `dmesg | grep OCV` shows the first estimate.
+2. Charge for 30 min with the screen on, unplug, restart: the percentage before and after should agree within about 10 points.
+3. Resistance: note `voltage_now` and `current_now` while charging and again about a minute after unplugging;
+   R = voltage difference / current difference (uV / uA = Ohm). Try it in `/sys/module/bq27xxx_battery/parameters/ocv_resistance_mohm`, then make it the default.
+4. Use it down to about 5 %: the low-battery warning must come in time, and the phone must not switch off early.

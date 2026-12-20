@@ -50,6 +50,8 @@ NOLO (`2.3.6`) boots unsigned `out/zImage-dtb` with `R&D mode: disabled` **only 
 - `build-rootfs.sh` — Lightweight local Alpine 3.20 `armv7` fallback rootfs builder.
 - `patches/nokia-n9-display-touch.patch` — Kernel patch for `omap3-n9.dts` (`&dss`/`&dsi`/`nokia,pyrenees`), `omap3-n950-n9.dtsi` (`atmel,maxtouch`, `vaux1`/`vio`), `panel-dsi-cm.c`, `dispc.c`, `omap_drv.c`, and `twl4030_wdt.c`.
 - `overlay/` — Debian 12 XFCE4 Mobile configs (LightDM autologin `n9`/`n9`, X11 fbdev/touchscreen, DPI 160 dark theme, Onboard phone keyboard, `zramswap`, `modules-load.d/nokia-n9.conf`, static `usb0`, `systemd` watchdog/journald overrides, `/usr/local/bin/n9-status`).
+- `tools/apply-kernel-patch.sh` — Called by `build-kernel.sh`: applies the kernel patch, or replaces an older version of it in `linux-src`.
+- `tests/battery-estimate/run.sh` — Simulated-battery test of the state-of-charge code inside the kernel patch; run it after changing that code.
 - `tools/` — `ram-boot.sh`, `disable-rd-mode.sh`, `deploy-to-mydocs.sh`.
 - `configs/ubiboot-debian12.conf` — Ubiboot dual-boot config template (for permanent setup after RAM-boot is verified).
 - `.github/workflows/build-nokia-n9.yml` — CI/CD pipeline building kernel + Debian 12 XFCE4 Mobile rootfs.
