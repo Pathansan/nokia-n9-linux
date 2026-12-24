@@ -387,3 +387,25 @@ The helper gained bt, airplane, autotime, devname, netreset, perf, saver.
 - Video helper: the user's request goes before the practice video, YouTube's player script stays loaded in one Node process,
   started 75 s after boot (`95-n9-video.start`).
 - Measuring drain: stop `n9-charged`, `kill -STOP` the Wi-Fi watcher, use medians (the gauge jumps to 500 mA now and then).
+
+## 2026-12-24 (evening): the rear camera in the Camera app, slow apps, Wi-Fi on 5 GHz (shell r27)
+
+- Camera: `tools/n9-cam` (one C program, static; `tools/build-n9-cam.sh`) wires the ISP up and runs exposure, white balance
+  and focus on the frames; the shell (`camera_n9.rs`) starts it through `/usr/local/sbin/n9-camera`, which loads the drivers
+  with the first use. Preview 640x480 at 16.7 a second, copy 3 ms, work 36 ms. Photo 3264x2448 in 1.7 s, before the JPEG.
+  - The ISP does it all, also at full size (preview engine and resizer up to 4096 on the 3630).
+  - Black level: CCDC BLCLAMP with flag 0 and dcsubval 64. White balance: coef0 = red, coef3 = blue. Black offset of the
+    preview engine to 0 (its default is for another sensor).
+  - The buffers are uncached: read them once with NEON into normal memory (before: 4 frames a second).
+  - A change of exposure or colour shows 4-5 frames later: measure only after that, or it swings.
+  - Full size gets about 2.6x less light than binned with the same settings: the still measures once more.
+  - Which way up is a guess (90 degrees) until someone looks: `/etc/n9/camera-rotation` (0, 90, 180, 270).
+  - No video: x264 ultrafast 7.5 frames a second at 640x480, mpeg4 20 with nothing else running.
+  - With the drivers loaded there is a folder /dev/media: the app sandbox put /dev/null over it and no app started. Fixed.
+  - Standby after use of the camera: 161 mA, 155 before. cam_pwrdm goes to RET.
+- Apps: a window now goes to the app whose process drew it (socket peer, process group). GTK sends the app's name late, and
+  a slow app's window went to whatever was tapped last (KeePassXC's icon opened Calendar from then on). An app left before
+  its window came up opened never again; now it does.
+- Wi-Fi: on 5 GHz the firmware hands on every beacon, whatever is in the filter table (tried with each rule and none): 20
+  interrupts a second, 247 mA. On 2.4 GHz 6-8, 155 mA. `n9-wifi-ps` moves to the 2.4 GHz side of the same network when the
+  screen goes off (signal over -72 dBm, no Bluetooth device connected, at most every 15 minutes).

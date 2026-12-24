@@ -6,4 +6,24 @@ IF=wlan0; want=off
 [ -e /run/cheip-screen-off ] && [ "$(cut -d. -f1 /proc/uptime)" -ge "$(cat /run/n9-wifi-ps-pause 2>/dev/null || echo 0)" ] &&
 	wpa_cli -i $IF status 2>/dev/null | grep -q '^wpa_state=COMPLETED' && want=on
 iw dev $IF get power_save 2>/dev/null | grep -q ": $want" || iw dev $IF set power_save $want 2>/dev/null
+[ $want = on ] || exit 0
+
+# On 5 GHz the chip's firmware hands on every beacon whatever its filter says
+# (20 wakes a second, 85 mA); on 2.4 GHz it sleeps. No slower there: this chip
+# has one 20 MHz stream on both. So with the screen off it moves to the 2.4 GHz
+# side of the same network, if that is there and strong. Not with a Bluetooth
+# device connected: they would share the band.
+st=$(wpa_cli -i $IF status 2>/dev/null)
+f=$(echo "$st" | sed -n 's/^freq=//p'); [ "${f:-0}" -gt 5000 ] || exit 0
+now=$(cut -d. -f1 /proc/uptime)
+[ $((now - $(cat /run/n9-wifi-band 2>/dev/null || echo -9999))) -gt 900 ] || exit 0
+bluetoothctl devices Connected 2>/dev/null | grep -q '^Device' && exit 0
+echo "$now" > /run/n9-wifi-band
+cur=$(echo "$st" | sed -n 's/^bssid=//p'); ssid=$(echo "$st" | sed -n 's/^ssid=//p')
+wpa_cli -i $IF scan >/dev/null; sleep 5
+to=$(wpa_cli -i $IF scan_results | awk -F'\t' -v s="$ssid" '$5 == s && $2 < 3000 && $3 > -72 { print $3, $1 }' | sort -rn | head -n 1 | cut -d' ' -f2)
+[ -n "$to" ] || exit 0
+# the 5 GHz one is only put last: it is still taken when nothing else is there
+wpa_cli -i $IF bssid_ignore "$cur" >/dev/null
+wpa_cli -i $IF roam "$to" >/dev/null
 exit 0

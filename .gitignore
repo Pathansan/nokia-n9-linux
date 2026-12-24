@@ -23,3 +23,4 @@ Module.symvers
 modules.order
 *.dwo
 tools/n9-rescue-charge/n9-rescue-charge
+tools/n9-cam/n9-cam
