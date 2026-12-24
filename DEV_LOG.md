@@ -357,3 +357,16 @@ The helper gained bt, airplane, autotime, devname, netreset, perf, saver.
 - `bq2415x` has no `online` and its status flips at 100 %: the full-screen charging animation came over apps and took taps.
   The twl4030-usb `vbus` file is steady.
 - `tools/qa/`: scripts that touch, photograph and measure on the phone (they were in /root/qa).
+
+## 2026-12-24 (noon): Wi-Fi would not join, fixed in the driver
+
+- Seen: right password, endless "authentication timed out", network TEMP-DISABLED.
+- Pattern: the first start of the station role after the firmware boots, or on another band than last time, is deaf (no
+  beacon, no ACK for any retry). The next one works. The router has the same name on 2.4 and 5 GHz; after a miss
+  wpa_supplicant tried the other band, so each try was a first one. Restarting the interface (n9-wifi-watch) put it back.
+- Fix: `patches/wifi/0001`: wlcore starts the role once for nothing (20 ms on the channel) before every join. Module only,
+  no flash: `/lib/modules/$V/updates/wlcore.ko`. Off for a test: `echo -1 > /sys/module/wlcore/parameters/warm_up`.
+- Joins with a fresh radio each time or a changed band (`tools/qa/wifi-join.sh`): 28 of 29 with it, 0 of 6 without.
+  After a restart online at 29 s, first try. 25 MB in 11 s, 50 pings without loss.
+- Not the cause (tested): password, Bluetooth on/off, coexistence off, channels scanned, a pause after the scan, more
+  and slower retries. This also was the old "first joins after a restart fail, cause unknown".

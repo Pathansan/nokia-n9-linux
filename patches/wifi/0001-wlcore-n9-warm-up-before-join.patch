@@ -1,0 +1,66 @@
+diff --git a/drivers/net/wireless/ti/wlcore/main.c b/drivers/net/wireless/ti/wlcore/main.c
+index 45563dd3d..9180ccd2c 100644
+--- a/drivers/net/wireless/ti/wlcore/main.c
++++ b/drivers/net/wireless/ti/wlcore/main.c
+@@ -36,6 +36,7 @@ static char *fwlog_param;
+ static int fwlog_mem_blocks = -1;
+ static int bug_on_recovery = -1;
+ static int no_recovery     = -1;
++static int warm_up             = 20;
+ 
+ static void __wl1271_op_remove_interface(struct wl1271 *wl,
+ 					 struct ieee80211_vif *vif,
+@@ -2827,6 +2828,33 @@ static int wl12xx_op_change_interface(struct ieee80211_hw *hw,
+ 	return ret;
+ }
+ 
++/*
++ * Nokia N9 (WL1273, fw 6.3.10.0.142): the first time the station role is
++ * started after the firmware boots, or on another band than the last time,
++ * the radio is deaf: no beacon comes in, no frame gets an ACK, until the role
++ * is stopped again. The next start on that channel works. With an AP on two
++ * bands every try was the first one of its band and the join never worked.
++ * So start the role once for nothing, stay on the channel shortly, stop it.
++ */
++static void wlcore_warm_up_sta(struct wl1271 *wl, struct wl12xx_vif *wlvif)
++{
++	if (warm_up < 0 ||
++	    find_first_bit(wl->roc_map, WL12XX_MAX_ROLES) < WL12XX_MAX_ROLES)
++		return;
++
++	if (wl12xx_cmd_role_start_sta(wl, wlvif) < 0)
++		return;
++
++	if (!wl12xx_roc(wl, wlvif, wlvif->role_id, wlvif->band,
++			wlvif->channel)) {
++		if (warm_up)
++			msleep(warm_up);
++		wl12xx_croc(wl, wlvif->role_id);
++	}
++
++	wl12xx_cmd_role_stop_sta(wl, wlvif);
++}
++
+ static int wlcore_join(struct wl1271 *wl, struct wl12xx_vif *wlvif)
+ {
+ 	int ret;
+@@ -2847,6 +2875,9 @@ static int wlcore_join(struct wl1271 *wl, struct wl12xx_vif *wlvif)
+ 	/* clear encryption type */
+ 	wlvif->encryption_type = KEY_NONE;
+ 
++	if (!is_ibss && !test_bit(WLVIF_FLAG_STA_ASSOCIATED, &wlvif->flags))
++		wlcore_warm_up_sta(wl, wlvif);
++
+ 	if (is_ibss)
+ 		ret = wl12xx_cmd_role_start_ibss(wl, wlvif);
+ 	else
+@@ -6790,6 +6821,9 @@ MODULE_PARM_DESC(fwlog_mem_blocks, "fwlog mem_blocks");
+ module_param(bug_on_recovery, int, 0600);
+ MODULE_PARM_DESC(bug_on_recovery, "BUG() on fw recovery");
+ 
++module_param(warm_up, int, 0600);
++MODULE_PARM_DESC(warm_up, "ms on the channel in a trial start before joining (-1: none)");
++
+ module_param(no_recovery, int, 0600);
+ MODULE_PARM_DESC(no_recovery, "Prevent HW recovery. FW will remain stuck.");
+ 
