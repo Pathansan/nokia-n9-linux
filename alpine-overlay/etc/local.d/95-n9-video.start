@@ -1,0 +1,3 @@
+#!/bin/sh
+# YouTube helper: get it ready once the phone has settled, so that the first video does not wait for it
+( sleep 75; [ -x /usr/local/bin/tubefeeder ] && exec nice -n 19 /usr/local/bin/n9-video --warm ) </dev/null >/dev/null 2>&1 &

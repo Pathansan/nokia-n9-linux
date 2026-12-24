@@ -1,7 +1,7 @@
 #!/bin/sh
 # wpa_cli action hook: $1 = interface, $2 = CONNECTED | DISCONNECTED
-# The WL1273 gets dropped by the AP ("disassoc due to inactivity") with power
-# management on, so keep it off, and get an address on connect.
+# Gets an address on connect. Three drops within half an hour with the
+# radio power save on (see n9-wifi-ps) switch that off for two hours.
 IF="$1"; EV="$2"
 case "$EV" in
 CONNECTED)
@@ -9,6 +9,18 @@ CONNECTED)
 	udhcpc -i "$IF" -b -q -p /run/udhcpc."$IF".pid >/dev/null 2>&1
 	;;
 DISCONNECTED)
-	[ -f /run/udhcpc."$IF".pid ] && kill "$(cat /run/udhcpc."$IF".pid)" 2>/dev/null
+	if iw dev "$IF" get power_save 2>/dev/null | grep -q ": on"; then
+		iw dev "$IF" set power_save off 2>/dev/null
+		now=$(cut -d. -f1 /proc/uptime)
+		# the third drop from the end, half an hour back or less
+		old=$(tail -n 2 /run/n9-wifi-ps-drops 2>/dev/null | wc -l)
+		first=$(tail -n 2 /run/n9-wifi-ps-drops 2>/dev/null | head -n 1)
+		echo "$now" >> /run/n9-wifi-ps-drops
+		[ "$old" -ge 2 ] && [ $((now - first)) -lt 1800 ] && echo $((now + 7200)) > /run/n9-wifi-ps-pause
+	fi
+	# the file can be old and its number taken by something else by now
+	p=$(cat /run/udhcpc."$IF".pid 2>/dev/null)
+	[ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = udhcpc ] && kill "$p"
 	;;
 esac
+exit 0

@@ -370,3 +370,20 @@ The helper gained bt, airplane, autotime, devname, netreset, perf, saver.
   After a restart online at 29 s, first try. 25 MB in 11 s, 50 pings without loss.
 - Not the cause (tested): password, Bluetooth on/off, coexistence off, channels scanned, a pause after the scan, more
   and slower retries. This also was the old "first joins after a restart fail, cause unknown".
+
+## 2026-12-24 (afternoon): standby battery, touches lost between apps (shell r26)
+
+- Standby with Wi-Fi took 240 mA, 85 of them the radio. wlcore sets the beacon filter before the join, and the join clears
+  it in the firmware: every beacon (10/s) woke the chip and the CPU, so power save saved nothing. `patches/wifi/0002` sets
+  it again when power save goes on. Now about 160 mA, the same as with Wi-Fi off (medians, charger paused, cable in).
+- Power save only with the screen off (`n9-wifi-ps`; the helper's `ui on|off` keeps `/run/cheip-screen-off`, which the shell
+  also reads to poll less). Three drops in half an hour pause it for two hours. Roaming between the two bands: 3 of 3 with
+  it on, 2 of 3 with it off; a miss mends itself in a few seconds.
+- What is left (~155 mA): Bluetooth 5-10, shell ~0; the core, per and dss power domains never leave ON (display controller
+  running for the clock; the USB cable was in, probably part of it). Not looked into further.
+- Shell: leaving an app by a home swipe kept its touch grab, so the next app got no touches. Menus were drawn off by their
+  shadow. Widget rows open their own app. A dead app's helper process no longer keeps it "open".
+- Browser: a new address waited for the page still loading (30 s on theguardian.com); that page's process is ended now (7 s).
+- Video helper: the user's request goes before the practice video, YouTube's player script stays loaded in one Node process,
+  started 75 s after boot (`95-n9-video.start`).
+- Measuring drain: stop `n9-charged`, `kill -STOP` the Wi-Fi watcher, use medians (the gauge jumps to 500 mA now and then).

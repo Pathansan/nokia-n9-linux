@@ -1,0 +1,9 @@
+#!/bin/sh
+# Radio power save on while the screen is off and Wi-Fi is connected, off
+# otherwise. Saves about 85 mA of 240 in standby; needs the wlcore patch that
+# sets the beacon filter again after a join (patches/wifi/0002).
+IF=wlan0; want=off
+[ -e /run/cheip-screen-off ] && [ "$(cut -d. -f1 /proc/uptime)" -ge "$(cat /run/n9-wifi-ps-pause 2>/dev/null || echo 0)" ] &&
+	wpa_cli -i $IF status 2>/dev/null | grep -q '^wpa_state=COMPLETED' && want=on
+iw dev $IF get power_save 2>/dev/null | grep -q ": $want" || iw dev $IF set power_save $want 2>/dev/null
+exit 0

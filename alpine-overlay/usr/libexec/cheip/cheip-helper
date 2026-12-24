@@ -168,7 +168,8 @@ autorotate)
 	if [ "$2" = on ]; then rm -f /var/lib/n9/rotation-lock; else : > /var/lib/n9/rotation-lock; fi ;;
 ui)
 	# screen on: full clock at once (ondemand falls to 300 MHz between two frames); off: save power
-	if [ "$2" = off ]; then g=ondemand; else g=performance; fi
+	if [ "$2" = off ]; then g=ondemand; : > /run/cheip-screen-off; else g=performance; rm -f /run/cheip-screen-off; fi
+	/usr/local/sbin/n9-wifi-ps
 	echo $g > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor ;;
 boost) exit 0 ;;
 *) exit 1 ;;

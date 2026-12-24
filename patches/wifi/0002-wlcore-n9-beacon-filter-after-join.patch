@@ -1,0 +1,18 @@
+--- a/drivers/net/wireless/ti/wlcore/main.c
++++ b/drivers/net/wireless/ti/wlcore/main.c
+@@ -4530,6 +4530,15 @@
+ 			if (ret < 0)
+ 				wl1271_warning("enter %s ps failed %d",
+ 					       ps_mode_str, ret);
++
++			/*
++			 * The filter was set before the join, and starting the
++			 * role clears it in the firmware. Without it every
++			 * beacon wakes the host and the chip never sleeps.
++			 */
++			ret = wl1271_acx_beacon_filter_opt(wl, wlvif, true);
++			if (ret < 0)
++				wl1271_warning("beacon filter failed %d", ret);
+ 		} else if (!vif->cfg.ps &&
+ 			   test_bit(WLVIF_FLAG_IN_PS, &wlvif->flags)) {
+ 			wl1271_debug(DEBUG_PSM, "auto ps disabled");
