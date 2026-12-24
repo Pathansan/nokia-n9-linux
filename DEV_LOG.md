@@ -329,7 +329,7 @@ LE feature bit (its first query fails and ends the setup). Finds and is ready to
 Apps: one GStreamer plugin list for all (`n9-gstcache`, apk commit hook): Pipeline from over 40 s to 5 s.
 The helper gained bt, airplane, autotime, devname, netreset, perf, saver.
 
-## 2026-12-24 (later): QA for daily use (shell r20)
+## 2026-12-24 (later): QA for daily use (shell r24)
 
 - The shell started without HOME at boot: its settings were kept in /tmp, Store apps ran without their own folder. The start
   script sets HOME, USER and the folders now. Everything under "settings lost after a restart" was this.
@@ -350,3 +350,10 @@ The helper gained bt, airplane, autotime, devname, netreset, perf, saver.
 - Auto-rotate: the lis3lv02d is an input device, not IIO; the shell reads its `position` file. Tested with a file mounted
   over it (`mount --bind`), not yet by turning the phone in the hand.
 - `/tmp` is on the disk and was never emptied: `wipe_tmp="YES"` in conf.d/bootmisc.
+
+### Under load (shell r24)
+- One core, all at nice 0: a loading page took half the CPU from the interface. UI, Wayland and touch threads run at -8 now,
+  apps are started at 0 (the UI thread steps down for the spawn; lowering the child afterwards raced with bwrap's fork).
+- `bq2415x` has no `online` and its status flips at 100 %: the full-screen charging animation came over apps and took taps.
+  The twl4030-usb `vbus` file is steady.
+- `tools/qa/`: scripts that touch, photograph and measure on the phone (they were in /root/qa).
