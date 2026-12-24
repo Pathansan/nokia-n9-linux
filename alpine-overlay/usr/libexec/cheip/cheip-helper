@@ -1,0 +1,174 @@
+#!/bin/sh
+# Root side of the Cheip shell on the N9: only the actions listed here (sudoers allows nothing else).
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+W="wpa_cli -i wlan0"
+state() { $W status 2>/dev/null | sed -n 's/^wpa_state=//p'; }
+hex() { printf %s "$1" | od -An -v -tx1 | tr -d ' \n'; }
+# $1 = SSID; the password, if any, comes on stdin so it never shows in the process list.
+# The old entry of that name goes only when the new one has worked; when the router
+# never answered (this radio needs several tries at times) the new one stays saved.
+join() {
+	h=$(hex "$1"); [ -n "$h" ] || exit 1
+	IFS= read -r psk || true
+	old=$($W list_networks | awk -F'\t' -v s="$1" 'NR>1 && $2==s {print $1}')
+	id=$($W add_network | tail -n 1); case "$id" in ''|*[!0-9]*) exit 1 ;; esac
+	{
+		echo "set_network $id ssid $h"
+		if [ -n "$psk" ]; then echo "set_network $id psk \"$psk\""; else echo "set_network $id key_mgmt NONE"; fi
+		echo "select_network $id"; echo quit
+	} | $W >/dev/null
+	n=0; bad=0; while [ $n -lt 45 ]; do
+		sleep 1; n=$((n + 1))
+		if [ "$(state)" = COMPLETED ] && [ "$($W status | sed -n 's/^id=//p')" = "$id" ]; then
+			for o in $old; do $W remove_network "$o" >/dev/null; done
+			$W enable_network all >/dev/null; $W save_config >/dev/null; exit 0
+		fi
+		# the key was refused: the handshake started and failed
+		[ "$(state)" = 4WAY_HANDSHAKE ] && bad=$((bad + 1))
+		$W list_networks | awk -v i="$id" '$1==i' | grep -q TEMP-DISABLED && [ $bad -gt 0 ] && { bad=99; break; }
+		# the radio is stuck: restart the interface once
+		[ $n = 15 ] && [ $bad = 0 ] && { ip link set wlan0 down; sleep 1; ip link set wlan0 up; $W select_network "$id" >/dev/null; }
+	done
+	if [ $bad = 99 ]; then
+		echo "Secrets were required" >&2
+		$W remove_network "$id" >/dev/null
+	elif [ -n "$psk" ]; then
+		for o in $old; do $W remove_network "$o" >/dev/null; done
+	else $W remove_network "$id" >/dev/null; fi
+	$W enable_network all >/dev/null; $W save_config >/dev/null; $W reassociate >/dev/null
+	exit 1
+}
+case "$1" in
+nm-radio) if [ -e /var/lib/cheip/wifi-off ]; then echo disabled; else echo enabled; fi ;;
+nm-wifi)
+	mkdir -p /var/lib/cheip
+	if [ "$2" = on ]; then rm -f /var/lib/cheip/wifi-off; $W enable_network all >/dev/null; $W reconnect >/dev/null
+	else : > /var/lib/cheip/wifi-off; $W disconnect >/dev/null; fi ;;
+nm-list)
+	if [ "$2" = scan ]; then
+		$W scan >/dev/null; sleep 4
+		# nothing at all in reach is this radio being stuck: restart the interface
+		if [ "$($W scan_results | wc -l)" -lt 2 ] && [ "$(state)" != COMPLETED ]; then
+			ip link set wlan0 down; sleep 1; ip link set wlan0 up; sleep 1
+			$W scan >/dev/null; sleep 5
+		fi
+	fi
+	cur=$($W status | sed -n 's/^bssid=//p')
+	$W scan_results | awk -F'\t' -v cur="$cur" 'NR>1 && $5!="" {
+		q=2*($3+100); if(q>100)q=100; if(q<0)q=0
+		s=$5; gsub(/\\/,"\\\\",s); gsub(/:/,"\\:",s)
+		sec=($4 ~ /WPA|WEP|SAE/) ? "WPA" : ""
+		print ($1==cur?"*":" ") ":" s ":" q ":" sec }' ;;
+nm-open) join "$2" </dev/null ;;
+nm-forget)
+	$W list_networks | awk -F'\t' -v s="$2" 'NR>1 && $2==s {print $1}' | while read -r i; do $W remove_network "$i" >/dev/null; done
+	$W save_config >/dev/null ;;
+wifi-connect)
+	# stdin: ssid, uuid, ssid bytes, password
+	IFS= read -r ssid; IFS= read -r _; IFS= read -r _; join "$ssid" ;;
+wifi-restart) rc-service n9-wifi restart >/dev/null 2>&1; $W reassociate >/dev/null ;;
+power)
+	case "$2" in
+	reboot) sync; exec reboot ;;
+	off|poweroff) sync; exec poweroff ;;
+	*) exit 1 ;;
+	esac ;;
+time) date -s "$2" >/dev/null && { /usr/local/sbin/n9-clock save; true; } ;;
+autotime)
+	# the clock from the internet (chrony) or by hand
+	if [ "$2" = on ]; then rc-update -q add chronyd default; rc-service chronyd start >/dev/null 2>&1
+	else rc-update -q del chronyd default; rc-service chronyd stop >/dev/null 2>&1; fi; true ;;
+devname)
+	# the name others see: letters, digits and hyphens for the network, as written for Bluetooth
+	h=$(printf %s "$2" | tr 'A-Z ' 'a-z-' | tr -cd 'a-z0-9-' | sed 's/^-*//; s/-*$//' | cut -c1-32)
+	[ -n "$h" ] || exit 1
+	echo "$h" > /etc/hostname; hostname "$h"
+	grep -q "[[:space:]]$h\([[:space:]]\|\$\)" /etc/hosts || echo "127.0.1.1 $h" >> /etc/hosts
+	bluetoothctl --timeout 3 system-alias "$2" >/dev/null 2>&1; true ;;
+bt)
+	mkdir -p /var/lib/cheip
+	if [ "$2" = on ]; then
+		: > /var/lib/cheip/bt-on
+		[ -e /var/lib/cheip/airplane ] && exit 0
+		rc-service bluetooth status >/dev/null 2>&1 || rc-service bluetooth start >/dev/null 2>&1
+		for i in 1 2 3 4 5; do bluetoothctl --timeout 4 power on 2>&1 | grep -q succeeded && exit 0; sleep 1; done; exit 1
+	else rm -f /var/lib/cheip/bt-on; bluetoothctl --timeout 4 power off >/dev/null 2>&1; true; fi ;;
+btctl) shift; exec bluetoothctl "$@" ;;
+airplane)
+	mkdir -p /var/lib/cheip
+	if [ "$2" = on ]; then
+		: > /var/lib/cheip/airplane; $W disconnect >/dev/null; ip link set wlan0 down
+		bluetoothctl --timeout 4 power off >/dev/null 2>&1
+	else
+		rm -f /var/lib/cheip/airplane; ip link set wlan0 up; sleep 1; iw dev wlan0 set power_save off
+		[ -e /var/lib/cheip/wifi-off ] || { $W enable_network all; $W reconnect; } >/dev/null
+		[ -e /var/lib/cheip/bt-on ] && bluetoothctl --timeout 4 power on >/dev/null 2>&1
+	fi; true ;;
+netreset)
+	$W remove_network all >/dev/null; $W save_config >/dev/null; true ;;
+perf|cpu-apply|saver)
+	# the top clock: the one chosen in Settings, 600 MHz with the battery saver on
+	mkdir -p /var/lib/cheip; C=/sys/devices/system/cpu/cpu0/cpufreq
+	case "$1 $2" in
+	"saver on") echo 1 > /var/lib/cheip/saver ;;
+	"saver off") rm -f /var/lib/cheip/saver ;;
+	"perf "*) case "$2" in ''|*[!0-9]*) exit 1 ;; esac; echo "$2" > /var/lib/cheip/cpu-khz ;;
+	esac
+	k=$(cat /var/lib/cheip/cpu-khz 2>/dev/null); top=$(cat $C/cpuinfo_max_freq)
+	[ -e /var/lib/n9/cpu-800 ] && [ "$top" -gt 800000 ] && top=800000
+	[ -n "$k" ] && [ "$k" -ge 600000 ] && [ "$k" -le "$top" ] || k=$top
+	[ -e /var/lib/cheip/saver ] && k=600000
+	echo "$k" > $C/scaling_max_freq ;;
+tz)
+	case "$2" in *..*|/*|'') exit 1 ;; esac
+	[ -f "/usr/share/zoneinfo/$2" ] && ln -sf "/usr/share/zoneinfo/$2" /etc/localtime && echo "$2" > /etc/timezone ;;
+flag)
+	case "$3" in ''|*[!a-z0-9-]*) exit 1 ;; esac
+	mkdir -p /var/lib/cheip
+	if [ "$2" = set ]; then echo 1 > "/var/lib/cheip/$3"; else rm -f "/var/lib/cheip/$3"; fi ;;
+linux)
+	# Store apps (Alpine): only the packages the Store lists (a root-owned
+	# file), from the system's own repositories, never removing system parts.
+	# Progress for the shell: apk's own "done/total" lines
+	case "$3" in ''|-*|*[!a-z0-9._+-]*) exit 1 ;; esac
+	grep -qxF -- "$3" /usr/share/cheip/linux-apps.list || exit 1
+	P=/run/cheip-linux-$3
+	case "$2" in
+	add)
+		: > $P.progress; chmod 644 $P.progress; : > $P.log
+		# what a package needs but does not list
+		X=""
+		case "$3" in
+			dialect) X="libspelling" ;;
+			mpv|celluloid|pipeline) X="yt-dlp" ;;
+		esac
+		# the index is a day old at most
+		[ -n "$(find /var/cache/apk /lib/apk/db -name 'APKINDEX*' -mtime -1 2>/dev/null | head -n 1)" ] || apk update >> $P.log 2>&1
+		for try in 1 2 3; do
+			# apk 3 writes "done/total install": the shell reads "done/total"
+			nice -n 10 apk --wait 900 add --progress-fd 3 "$3" $X 3>&1 >> $P.log 2>&1 | while read -r l _; do echo "$l" > $P.progress; done
+			apk info -e "$3" >/dev/null && { rm -f $P.progress; exit 0; }
+			# no network: say so at once, not after three rounds of waiting
+			grep -qE 'DNS|temporary error|network|Unable to connect' $P.log && ! ip route get 1.1.1.1 >/dev/null 2>&1 && break
+			apk update >> $P.log 2>&1
+			sleep 5
+		done
+		rm -f $P.progress
+		exit 1 ;;
+	del)
+		# never take a part of the system along with it
+		apk del -s "$3" 2>/dev/null | sed -n 's/^([0-9]*\/[0-9]*) Purging \([^ ]*\).*/\1/p' |
+			grep -qE '^(alpine-base|openrc|busybox|musl|apk-tools|openssh|dropbear|wpa_supplicant|eudev|udev|dbus|perl|doas|cheip|linux-firmware|mesa|libinput|libdrm|wayland|alsa)' && exit 1
+		apk del "$3" > $P.log 2>&1 ;;
+	*) exit 1 ;;
+	esac ;;
+autorotate)
+	mkdir -p /var/lib/n9
+	if [ "$2" = on ]; then rm -f /var/lib/n9/rotation-lock; else : > /var/lib/n9/rotation-lock; fi ;;
+ui)
+	# screen on: full clock at once (ondemand falls to 300 MHz between two frames); off: save power
+	if [ "$2" = off ]; then g=ondemand; else g=performance; fi
+	echo $g > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor ;;
+boost) exit 0 ;;
+*) exit 1 ;;
+esac

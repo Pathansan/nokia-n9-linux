@@ -1,0 +1,12 @@
+# /etc/inittab (N9)
+
+# the random pool first: without it the first start after a power loss waited over three minutes
+::sysinit:/usr/local/sbin/n9-seed
+::sysinit:/sbin/openrc sysinit
+::sysinit:/sbin/openrc boot
+::wait:/sbin/openrc default
+
+# no login consoles: the phone has no keyboard for them, ssh over USB is the way in
+
+::ctrlaltdel:/sbin/reboot
+::shutdown:/sbin/openrc shutdown

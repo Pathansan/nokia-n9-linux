@@ -1,0 +1,87 @@
+#!/bin/sh
+# Cheip shell on the N9 (Alpine, direct KMS). GPU (SGX530, glibc runtime in
+# /opt/sgx-cheip) by default, the musl CPU shell as fallback.
+# boot-tries (counted by the initramfs) is cleared only once a shell has
+# stayed up for 30 s: four starts in a row that never get there end in the
+# USB rescue shell instead of a loop nobody can break without buttons.
+(
+  sleep 1
+  . /var/lib/cheip/shell.env 2>/dev/null || true
+  export PATH="/usr/local/lib/cheip/bin:$PATH"
+  export XDG_RUNTIME_DIR=/run/user/0
+  export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+  export CHEIP_N9=1
+  # for measuring, gone after a restart: CHEIP_LDOPTS="--preload /root/qa/glprof.so"
+  [ -f /run/cheip-debug.env ] && . /run/cheip-debug.env
+  export LANG=${LANG:-en_US.UTF-8}
+  mkdir -p "$XDG_RUNTIME_DIR" /var/cache/fontconfig /var/lib/n9
+  chown root:root "$XDG_RUNTIME_DIR"
+  chmod 700 "$XDG_RUNTIME_DIR"
+  LOG=/var/log/cheip-shell.log
+
+  GLIBC_DIR=/opt/sgx-cheip
+  GLIBC_LD="$GLIBC_DIR/lib/ld-linux-armhf.so.3"
+  GLIBC_LIB="$GLIBC_DIR/usr/lib/arm-linux-gnueabihf"
+  GPU_BIN="$GLIBC_DIR/cheip-shell-glibc"
+  SW_BIN="/usr/bin/cheip-shell"
+
+  rotate_log() {
+    [ "$(stat -c %s $LOG 2>/dev/null || echo 0)" -gt 1048576 ] && mv -f $LOG $LOG.1
+  }
+
+  init_sgx() {
+    if [ ! -e /dev/dri/card1 ]; then
+      modprobe pvrsrvkm_omap3630_sgx530_125 2>/dev/null || true
+      for i in 1 2 3 4 5; do
+        [ -e /dev/dri/card1 ] && break
+        sleep 1
+      done
+    fi
+    [ -e /run/cheip-sgx-ok ] && return 0
+    if [ -x "$GLIBC_LD" ] && [ -x "$GLIBC_DIR/usr/bin/pvrsrvinit" ]; then
+      "$GLIBC_LD" --library-path "$GLIBC_LIB" "$GLIBC_DIR/usr/bin/pvrsrvinit" >>$LOG 2>&1 ||
+        echo "pvrsrvinit failed (it does when the GPU is already set up); trying the GPU anyway" >>$LOG
+    fi
+    touch /run/cheip-sgx-ok
+  }
+
+  # clears boot-tries if the shell started as $1 is still running after 30 s
+  mark_ok() {
+    ( sleep 30; kill -0 "$1" 2>/dev/null && rm -f /var/lib/n9/boot-tries ) &
+  }
+
+  gpu_fails=0
+  while :; do
+    rotate_log
+    t0=$(cut -d. -f1 /proc/uptime)
+    if [ "${SLINT_BACKEND:-linuxkms-femtovg}" = "linuxkms-femtovg" ] && \
+       [ "$gpu_fails" -lt 2 ] && [ -x "$GPU_BIN" ] && [ -x "$GLIBC_LD" ] && init_sgx; then
+      echo "$(date): starting SGX530 GPU shell (linuxkms-femtovg)" >>$LOG
+      SLINT_BACKEND=linuxkms-femtovg \
+      EGL_PLATFORM=gbm \
+      LIBGL_DRIVERS_PATH="$GLIBC_LIB/dri" \
+      __EGL_VENDOR_LIBRARY_DIRS="$GLIBC_DIR/usr/share/glvnd/egl_vendor.d" \
+      GST_PLUGIN_SYSTEM_PATH_1_0="$GLIBC_LIB/gstreamer-1.0" \
+      GST_REGISTRY_1_0=/var/cache/cheip-gst.bin \
+      GIO_MODULE_DIR="$GLIBC_LIB/gio/modules" \
+      GLIBC_TUNABLES=glibc.malloc.tcache_count=4096:glibc.malloc.mmap_threshold=8388608:glibc.malloc.trim_threshold=67108864:glibc.malloc.top_pad=4194304 \
+        "$GLIBC_LD" --library-path "$GLIBC_LIB" $CHEIP_LDOPTS "$GPU_BIN" >>$LOG 2>&1 &
+      pid=$!; mark_ok $pid; wait $pid
+      t1=$(cut -d. -f1 /proc/uptime)
+      if [ $((t1 - t0)) -ge 30 ]; then
+        gpu_fails=0
+      else
+        gpu_fails=$((gpu_fails + 1))
+        echo "$(date): GPU shell exited early ($((t1 - t0))s, fails=$gpu_fails)" >>$LOG
+      fi
+    else
+      echo "$(date): starting CPU fallback shell (linuxkms-software)" >>$LOG
+      SLINT_BACKEND=linuxkms-software "$SW_BIN" >>$LOG 2>&1 &
+      pid=$!; mark_ok $pid; wait $pid
+      # the GPU gets another chance after a CPU shell that ran a while
+      t1=$(cut -d. -f1 /proc/uptime)
+      [ $((t1 - t0)) -ge 300 ] && gpu_fails=0
+    fi
+    sleep 1
+  done
+) &

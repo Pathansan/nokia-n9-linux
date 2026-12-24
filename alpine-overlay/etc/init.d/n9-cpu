@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+# before udev loads cpufreq-dt: voltage that follows the clock, and the 1 GHz
+# step the N9 shipped with (tools/n9-cpuvolt). 800 MHz only after a crash.
+description="N9 CPU voltage and 1 GHz step"
+depend() { before udev udev-trigger mdev hwdrivers modules; }
+start() {
+	local b=1 m=/lib/modules/$(uname -r)/extra/n9_cpuvolt.ko
+	[ -f /var/lib/n9/cpu-800 ] && b=0
+	[ -f /var/lib/n9/cpu-trial ] && b=0
+	[ -f $m ] || return 0
+	ebegin "CPU voltage control (boost=$b)"
+	grep -q '^n9_cpuvolt ' /proc/modules || insmod $m boost=$b
+	eend $?
+}

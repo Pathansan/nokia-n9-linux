@@ -1,0 +1,22 @@
+#!/bin/sh
+P=/sys/devices/system/cpu/cpu0/cpufreq
+# 1 GHz, unless the last start at 1 GHz ended in a crash within 5 minutes
+T=/var/lib/n9/cpu-trial; mkdir -p /var/lib/n9
+if [ -f $T ]; then
+	echo "$(date) crash within 5 minutes at 1 GHz: 800 MHz from now on (delete this file to try again)" >> /var/lib/n9/cpu-800
+	rm -f $T
+fi
+if [ -f /var/lib/n9/cpu-800 ]; then
+	echo 800000 > $P/scaling_max_freq 2>/dev/null
+elif grep -q 1000000 $P/scaling_available_frequencies 2>/dev/null; then
+	: > $T; sync
+	(sleep 300; rm -f $T; sync) </dev/null >/dev/null 2>&1 &
+fi
+echo performance > $P/scaling_governor 2>/dev/null
+# the top speed and the battery saver chosen in Settings
+/usr/libexec/cheip/cheip-helper cpu-apply
+# zram is fast, the eMMC is not: swap early, read pages in singly
+echo 80 > /proc/sys/vm/swappiness
+echo 0 > /proc/sys/vm/page-cluster
+echo 8192 > /proc/sys/vm/min_free_kbytes
+exit 0

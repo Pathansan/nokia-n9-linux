@@ -1,0 +1,14 @@
+#!/bin/sh
+# wpa_cli action hook: $1 = interface, $2 = CONNECTED | DISCONNECTED
+# The WL1273 gets dropped by the AP ("disassoc due to inactivity") with power
+# management on, so keep it off, and get an address on connect.
+IF="$1"; EV="$2"
+case "$EV" in
+CONNECTED)
+	iw dev "$IF" set power_save off 2>/dev/null
+	udhcpc -i "$IF" -b -q -p /run/udhcpc."$IF".pid >/dev/null 2>&1
+	;;
+DISCONNECTED)
+	[ -f /run/udhcpc."$IF".pid ] && kill "$(cat /run/udhcpc."$IF".pid)" 2>/dev/null
+	;;
+esac

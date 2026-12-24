@@ -17,6 +17,15 @@ $B mkdir -p /dev/pts /mnt/mydocs /newroot
 $B mount -t devpts devpts /dev/pts
 say() { echo "n9-init: $*"; echo "n9-init: $*" > /dev/kmsg 2>/dev/null; }
 
+# /charge (the charge-rescue kernel): an empty battery dies within seconds of
+# boot, because the TWL5031 keeps charging off until software kicks it. Start
+# charging first, screen off, and never restart by itself.
+if [ -e /charge ]; then
+    for b in /sys/class/backlight/*/brightness; do echo 0 > "$b"; done 2>/dev/null
+    ( while :; do /bin/n9-rescue-charge >> /charge.log 2>&1; $B sleep 1; done ) &
+    : > /stay
+fi
+
 rescue() {
     say "RESCUE: $1"
     $B sync

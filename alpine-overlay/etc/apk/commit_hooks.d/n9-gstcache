@@ -1,0 +1,5 @@
+#!/bin/sh
+# after an install or a removal: see n9-gstcache
+[ "$1" = post-commit ] || exit 0
+setsid /usr/local/sbin/n9-gstcache </dev/null >/dev/null 2>&1 &
+exit 0

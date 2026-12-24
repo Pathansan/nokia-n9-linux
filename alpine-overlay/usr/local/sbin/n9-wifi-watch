@@ -1,0 +1,30 @@
+#!/bin/sh
+# The WL1273 (wlcore, uncalibrated NVS) sometimes stops getting frames through
+# after a drop: auth requests time out until the interface is cycled.
+IF=wlan0; bad=0
+while :; do
+	# off before joining too, not only once connected
+	ps_on=$(iw dev "$IF" get power_save 2>/dev/null | grep -c ": on")
+	[ "$ps_on" = 0 ] || iw dev "$IF" set power_save off 2>/dev/null
+	# switched off in the shell, or no saved network: nothing to repair
+	if [ -e /var/lib/cheip/wifi-off ] || [ "$(wpa_cli -i "$IF" list_networks 2>/dev/null | grep -c '^[0-9]')" = 0 ]; then
+		bad=0; sleep 20; continue
+	fi
+	if wpa_cli -i "$IF" status 2>/dev/null | grep -q '^wpa_state=COMPLETED'; then
+		bad=0
+		# associated before wpa_cli attached (cold boot): the CONNECTED event was missed, so get an address here
+		if ! ip -4 addr show "$IF" | grep -q 'inet '; then
+			iw dev "$IF" set power_save off 2>/dev/null
+			udhcpc -i "$IF" -b -q -p /run/udhcpc."$IF".pid >/dev/null 2>&1
+		fi
+	else
+		bad=$((bad + 1))
+	fi
+	# after 30 s without a connection cycle it, then give it 40 s (a first
+	# scan and join can take 20 s: sooner cut short joins that were going well)
+	if [ "$bad" -eq 6 ]; then
+		ip link set "$IF" down; sleep 1; ip link set "$IF" up
+	fi
+	[ "$bad" -ge 14 ] && bad=0
+	if [ "$bad" -gt 0 ]; then sleep 5; else sleep 20; fi
+done

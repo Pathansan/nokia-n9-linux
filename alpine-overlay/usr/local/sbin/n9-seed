@@ -1,0 +1,13 @@
+#!/bin/sh
+# First line of /etc/inittab. The OMAP3630 has no random source Linux can use
+# here, and the first program that asks for random numbers blocked every cold
+# start for 3 minutes. Credit the seed saved last time and save a new one.
+# Nothing is mounted yet at this point: seedrng needs /dev and /proc.
+[ -e /proc/sys/kernel/random/poolsize ] || mount -t proc proc /proc
+[ -c /dev/urandom ] && [ -c /dev/kmsg ] || mount -t devtmpfs -o mode=0755,nosuid dev /dev
+S=/usr/libexec/rc/sbin/seedrng
+[ -x $S ] || S=$(command -v seedrng) || exit 0
+m=$($S 2>&1 | tr '\n' ' ')
+echo "n9-seed: $m" > /dev/kmsg
+# the clock chip's driver comes later: until then the last known time, not 1970
+/usr/local/sbin/n9-clock load

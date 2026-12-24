@@ -1,0 +1,29 @@
+#!/sbin/openrc-run
+# What the shell and the apps share: session bus, PipeWire (sound, with the
+# N9's ALSA profile: loudspeaker, headphone jack, microphone).
+description="Session bus and sound for Cheip"
+depend() { need localmount dbus; after udev modules udev-settle; before local; }
+export XDG_RUNTIME_DIR=/run/user/0 HOME=/root
+export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+run() { # name, command...
+	n=$1; shift
+	start-stop-daemon --start --background --make-pidfile --pidfile /run/n9-$n.pid \
+		--stdout /var/log/n9-session.log --stderr /var/log/n9-session.log --exec /usr/local/sbin/n9-keep -- "$@"
+}
+start() {
+	ebegin "Starting session bus and sound"
+	mkdir -p $XDG_RUNTIME_DIR; chmod 700 $XDG_RUNTIME_DIR; : > /var/log/n9-session.log
+	run dbus-daemon /usr/bin/dbus-daemon --session --nofork --address=$DBUS_SESSION_BUS_ADDRESS
+	i=0; while [ ! -S $XDG_RUNTIME_DIR/bus ] && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+	run pipewire /usr/bin/pipewire
+	run wireplumber /usr/bin/wireplumber
+	run pipewire-pulse /usr/bin/pipewire-pulse
+	eend 0
+}
+stop() {
+	ebegin "Stopping session bus and sound"
+	for n in pipewire-pulse wireplumber pipewire dbus-daemon; do
+		start-stop-daemon --stop --quiet --pidfile /run/n9-$n.pid 2>/dev/null
+	done
+	eend 0
+}

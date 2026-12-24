@@ -51,6 +51,11 @@ while ($run) {
 	} else {
 		my $a = rd($BCC_BUS, $BCC, 0xaa);
 		wr($BCC_BUS, $BCC, 0xaa, $a | 2) if defined $a;	# BCC watchdog kick, self-clearing
+		# The BCC drops its USB charge enable at every unplug, and then holds CD
+		# high after the next plug. Set it as Nokia's twl5031-bcc driver does.
+		my ($ctl, $sts) = (rd($BCC_BUS, $BCC, 0xab), rd($BCC_BUS, $BCC, 0xac));
+		wr($BCC_BUS, $BCC, 0xab, $ctl | 0x0b)	# CHGMODE_SW, SW_USBCHRG_EN, SW_CHRG_DET
+			if defined $ctl && defined $sts && $sts != 0xaa && ($sts & 4) && ($ctl & 0x0b) != 0x0b;
 		wr($CHG_BUS, $CHG, 0, 0xc0);	# reset 32 s timer, STAT on
 		wr($CHG_BUS, $CHG, 1, 0x48);	# 500 mA input limit, termination on, CE=0
 		wr($CHG_BUS, $CHG, 2, 0x8e);	# 4.20 V

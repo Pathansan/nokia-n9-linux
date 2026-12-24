@@ -1,0 +1,26 @@
+#!/usr/bin/python3
+"""n9-wifi-cal: give the Wi-Fi driver this phone's own factory radio calibration.
+
+Nokia stored it at production in the config flash area (mtd1, entry
+"wlan-nvs-t1", 912 bytes: the size of wl127x-nvs.bin). Without it the WL1273
+runs on a generic file and the router hardly hears the phone. mtd1 is only
+read. The result goes to /lib/firmware/updates, which the kernel looks in first.
+"""
+import os, sys
+OUT = "/lib/firmware/updates/ti-connectivity"
+names = {l.split('"')[1]: l.split(":")[0] for l in open("/proc/mtd") if '"' in l}
+d = open(f"/dev/{names['config']}ro", "rb").read()
+best = None
+i = d.find(b"ConF")
+while i >= 0:
+    h = d[i:i + 36]
+    if h[8:24].rstrip(b"\0") == b"wlan-nvs-t1" and int.from_bytes(h[24:28], "little") == 912:
+        b = d[i + 36:i + 36 + 912]
+        if b[:3] == b"\x01\x6d\x54" and (best is None or h[5] > best[0]): best = (h[5], b)
+    i = d.find(b"ConF", i + 4)
+if not best: sys.exit("no factory Wi-Fi calibration found; keeping the generic file")
+os.makedirs(OUT, exist_ok=True)
+for n in ("wl127x-nvs.bin", "wl12xx-nvs.bin"):
+    p = f"{OUT}/{n}"
+    if not (os.path.exists(p) and open(p, "rb").read() == best[1]):
+        open(p + ".new", "wb").write(best[1]); os.rename(p + ".new", p); print("written", p)

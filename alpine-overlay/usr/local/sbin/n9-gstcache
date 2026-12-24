@@ -1,0 +1,6 @@
+#!/bin/sh
+# n9-gstcache: bring the apps' shared list of GStreamer plugins up to date (/var/cache/gst-apps.bin, see the shell's
+# spawn_app). Looking through all plugins takes over half a minute, so it happens after an install, not when an app opens
+[ -e /usr/lib/libgstreamer-1.0.so.0 ] || exit 0
+export GST_REGISTRY_1_0=/var/cache/gst-apps.bin
+exec nice -n 15 python3 -c 'import ctypes; ctypes.CDLL("libgstreamer-1.0.so.0").gst_init(None, None)' >/dev/null 2>&1

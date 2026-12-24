@@ -1,0 +1,3 @@
+#!/bin/sh
+# an orderly shutdown is not a crash
+rm -f /var/lib/n9/cpu-trial

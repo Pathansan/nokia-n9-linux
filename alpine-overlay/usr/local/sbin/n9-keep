@@ -1,0 +1,8 @@
+#!/bin/sh
+# n9-keep COMMAND...: run it, start it again when it ends (at most 10 times)
+trap 'kill $p 2>/dev/null; exit 0' TERM INT
+n=0
+while [ $n -lt 10 ]; do
+	"$@" & p=$!; wait $p
+	n=$((n + 1)); echo "$(date): $1 ended, start $n" >&2; sleep 2
+done

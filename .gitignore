@@ -14,3 +14,12 @@ zImage*
 __pycache__/
 # unused duplicate; the patched copy is cheip-n9/shell/vendor/femtovg-0.28.0
 /vendor/
+*.o
+*.ko
+*.mod
+*.mod.c
+*.cmd
+Module.symvers
+modules.order
+*.dwo
+tools/n9-rescue-charge/n9-rescue-charge

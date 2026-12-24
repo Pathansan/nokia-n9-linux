@@ -1,0 +1,5 @@
+# N9: videos open in the shell's own player (GPU-scaled); Pipeline's built-in one needs desktop OpenGL
+[de.schmidhuberj.tubefeeder]
+player='n9-video'
+play-external-default=true
+show-splash=false

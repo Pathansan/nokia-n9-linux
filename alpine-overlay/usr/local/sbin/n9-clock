@@ -1,0 +1,20 @@
+#!/bin/sh
+# n9-clock load|save|run: the time across restarts. The N9's clock chip counts but takes no new time (it answers "done"
+# and keeps its own; it began at 1 January 2000), so what is kept is how far the real time is from it
+F=/var/lib/n9/clock; R=/sys/class/rtc/rtc0/since_epoch
+OLDEST=1797800000   # 20 December 2026: anything before is a clock nobody set
+save() {
+  r=$(cat $R 2>/dev/null) && s=$(date +%s) && [ "$s" -gt $OLDEST ] || return 0
+  mkdir -p /var/lib/n9 && echo "$r $s" > $F.new && mv -f $F.new $F
+}
+case "$1" in
+  load)
+    read -r r0 s0 < $F 2>/dev/null || exit 0
+    r=$(cat $R 2>/dev/null) || r=0
+    # a chip that lost its power counts from the start again: the last known time is the best there is
+    if [ "$r" -ge "$r0" ]; then t=$((s0 + r - r0)); else t=$s0; fi
+    [ "$t" -gt "$(date +%s)" ] && date -s "@$t" >/dev/null ;;
+  save) save ;;
+  run) while :; do save; sleep 600; done ;;
+  *) echo "usage: n9-clock load|save|run"; exit 1 ;;
+esac

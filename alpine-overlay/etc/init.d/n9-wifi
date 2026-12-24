@@ -1,0 +1,27 @@
+#!/sbin/openrc-run
+# Wi-Fi for Cheip: wpa_supplicant, DHCP on connect, power saving off, and a
+# watcher that restarts the interface when the WL1273 stops getting through.
+description="Wi-Fi (wpa_supplicant, DHCP, power saving off)"
+depend() { need localmount; after networking udev modules dbus; before local; }
+WPA=/run/wpa_supplicant.wlan0.pid
+CONF=/etc/wpa_supplicant/wpa_supplicant.conf
+start() {
+	ebegin "Starting Wi-Fi"
+	[ -f $CONF ] || { mkdir -p ${CONF%/*}; printf 'ctrl_interface=/var/run/wpa_supplicant\nupdate_config=1\n' > $CONF; chmod 600 $CONF; }
+	# everything in the background: the radio takes seconds and must not hold up the desktop
+	# (not through start-stop-daemon: it ends when it is done, and OpenRC would call that a crash)
+	setsid /usr/local/sbin/n9-wifi-up </dev/null >/dev/null 2>&1 &
+	echo $! > /run/n9-wifi-up.pid
+	eend 0
+}
+stop() {
+	ebegin "Stopping Wi-Fi"
+	for p in n9-wifi-up n9-wifi n9-wifi-watch; do
+		[ -f /run/$p.pid ] && start-stop-daemon --stop --quiet --pidfile /run/$p.pid
+	done
+	# say goodbye, so the router does not keep a dead session for the next start
+	wpa_cli -i wlan0 disconnect >/dev/null 2>&1
+	[ -f $WPA ] && start-stop-daemon --stop --quiet --pidfile $WPA
+	[ -f /run/udhcpc.wlan0.pid ] && start-stop-daemon --stop --quiet --pidfile /run/udhcpc.wlan0.pid
+	eend 0
+}

@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""n9-video URL: play a web video in the shell's own player. n9-video --warm: get ready for the first one"""
+import json, os, socket, subprocess, sys, time
+RUN = os.environ.get("XDG_RUNTIME_DIR", "/run/user/0")
+
+def ask(name, msg, wait):
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(wait)
+    s.connect(RUN + "/" + name)
+    s.sendall((json.dumps(msg) + "\n").encode())
+    return json.loads(s.makefile().readline() or "{}")
+
+def helper():
+    try:
+        ask("n9-video.sock", {}, 5)
+        return
+    except (OSError, ValueError):
+        pass
+    subprocess.Popen(["nice", "-n", "15", "python3", "/usr/local/lib/n9/videod.py"], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open("/var/log/n9-video.log", "w"))
+    for _ in range(100):
+        time.sleep(0.1)
+        if os.path.exists(RUN + "/n9-video.sock"):
+            return
+
+def shell(url, title):
+    try:
+        ask("cheip-pick.sock", {"play": url, "title": title}, 10)
+    except (OSError, ValueError) as e:
+        print("the shell does not answer:", e, file=sys.stderr)
+
+if sys.argv[1:] == ["--warm"]:
+    helper()
+    sys.exit()
+url = sys.argv[-1]
+shell("", "Loading the video…")
+helper()
+try:
+    r = ask("n9-video.sock", {"url": url}, 240)
+except (OSError, ValueError) as e:
+    r = {"error": str(e)}
+if "stream" not in r:
+    shell("", "This video did not load: " + r.get("error", ""))
+    sys.exit(1)
+shell(r["stream"], r["title"])

@@ -280,3 +280,51 @@ Battery, found on the way, open:
 - Screen off, USB plugged: the CPU is 88 % idle but stays in C1; deeper states are hardly used.
 
 Also open: the on-screen keyboard covers GNOME Calculator's keys.
+
+**Not charging after a replug (12-20 13:37), fixed.** After 33 min on battery the phone drained at 380 mA with USB plugged. VBUS 5.1 V, bq24156 "ready", but CD high (register 5 bit 3) although the BCC watchdog was kicked. The TWL5031 BCC had lost SW_USBCHRG_EN (CTRL2, 0x4a/0xab read 0x01); so far only the boot had set it. `n9-charged` now sets 0x0b when USB is present, as Nokia's twl5031-bcc driver does. Tested by clearing the register with the cable in; a real unplug and replug is still to be tried.
+
+## 2026-12-21/22: Alpine is the only system (logged after the fact)
+
+Done by another agent on 12-20/21, not logged then (its transcript is under `~/.config/orca/agy-sessions/`):
+- `/dev/mmcblk1p1` (label `cheip`) now holds Alpine edge armv7 (musl), not Leste. Same flashed kernel 6.6.164-n9a. OpenRC, `/etc/local.d/*.start` for start-up (zram, usb0, Wi-Fi, shell).
+- Shell on direct KMS, no X: `/usr/bin/cheip-shell` (musl, `linuxkms-software`) and `/opt/sgx-cheip/cheip-shell-glibc` (glibc runtime with the SGX530 user-space taken from the Leste image, `linuxkms-femtovg`). GPU is the default since 12-21 02:46 UTC; the phone was never restarted with it until 12-22.
+- Both were built from upstream + volume slider (`Pathansan/cheip-os` branch `port/nokia-n9`), WITHOUT the N9 shell changes (double tap wake, hidden Phone/Android, Store catalog...). Helper and shims came from `leste-overlay` (its Store part calls apt).
+- Build scripts now in `tools/build-shell-{glibc,musl}.sh`, `tools/extract-sgx-um.sh`. The Alpine image was only in `/tmp` of this computer and is gone: the phone holds the only copy until `tools/backup-alpine.sh` has run.
+
+### 12-22 night: the phone does not stay on
+- This computer was off from 12-20 21:53 to 12-22 23:18; the phone ran flat meanwhile.
+- 23:20 and 23:25: started from ROM by USB power, USB network for 16 s and 25 s, then off (no ROM restart, so not a panic or watchdog). Nothing since. Most likely the empty battery browning out under the start-up load. Not proven.
+- Found in the start script: boot-tries was removed 5 s after each shell start, whatever happened next, so the initramfs rescue after 4 failed starts could never trigger. Fixed in `alpine-overlay/etc/local.d/90-cheip-shell.start` (cleared after 30 s of a live shell; log rotated at 1 MB; CHEIP_N9=1).
+
+### r12 (built, not on the phone yet)
+- Branch `port/nokia-n9-r12` (worktree `~/.cache/cheip-n9-r12`): the N9 changes merged onto the Alpine branch (all merged cleanly); rotation stays the shell's own on KMS (the X11 n9-rotate path only with DISPLAY). Binaries: glibc sha256 62525e4e..., musl 44dc5488... (`~/.cache/n9work/r12-deploy/`).
+- Store catalog for Alpine: `tools/build-store-catalog-alpine.py` (AppStream from appstream.alpinelinux.org + APKINDEX): 566 armv7 apps, 45 shown when browsing (incl. Pipeline for YouTube, mpv + yt-dlp, Celluloid, Epiphany, NetSurf).
+- Helper Store section with apk: `alpine-overlay/usr/libexec/cheip/helper-linux-apk.sh` (replaces the apt one).
+
+## 2026-12-24: smooth drawing, video, Bluetooth, start in half a minute (shell r15)
+
+Drawing (measured on the phone, home page drag / shade opening): r12 26 / 14 fps, r14 at 1 GHz 32 / 17, r15 45 / 30.
+- The GPU was the limit: 28 ms a frame, 18 of them the wallpaper. A bare copy shader took 9. Cause: GLSL functions in
+  femtovg returned plain `vec4` = highp, so each lowp color was widened to floats and packed again. Now 14 ms a frame,
+  same picture (68.8 dB between old and new, clock text included).
+- `glprof` got switches for this (first draw through a flat / copy / bias / tint program; `GLPROF_SH` had replaced the
+  vertex shader too since that one says `precision highp` as well).
+- glFinish returns at once on this driver: read a pixel back to time anything.
+
+Video: frames stay I420, the GPU converts them (`shell/src/yuvgl.rs`). 6 -> 22 fps for YouTube 360p30, in step with the
+sound; decoding is over half of the CPU, nothing big is left on our side.
+
+CPU: 1 GHz with a matching voltage (`tools/n9-cpuvolt`; a crash within 5 minutes falls back to 800 MHz).
+
+Start: 3 min 40 s -> 26 s, restart 63 s.
+- The random pool: `seedrng` as the first line of inittab could do nothing, /dev and /proc were not mounted yet.
+- The clock chip takes no new time (no error either): `n9-clock` keeps the distance to the real time.
+- A service that needs localmount and provides clock is a circle with fsck: shutdown waited 60 s.
+
+Bluetooth works (classic, not Low Energy): `tools/n9-bt`, a changed `hci_nokia`. Firmware = Nokia's ti1273.bin WITHOUT its
+last 10 bytes (command 0xff36, 3.69 Mbaud), as /lib/firmware/nokia/ti1273.bin; not in this repository (Nokia's).
+Needed together: stay at 921600, no HCI reset after the firmware, drop the wake line only after 0.5 s of silence, hide the
+LE feature bit (its first query fails and ends the setup). Finds and is ready to pair; sound over it not tested yet.
+
+Apps: one GStreamer plugin list for all (`n9-gstcache`, apk commit hook): Pipeline from over 40 s to 5 s.
+The helper gained bt, airplane, autotime, devname, netreset, perf, saver.

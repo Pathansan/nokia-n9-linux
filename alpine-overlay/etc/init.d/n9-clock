@@ -1,0 +1,22 @@
+#!/sbin/openrc-run
+description="Keep the time across restarts (the clock chip cannot be set)"
+command=/usr/local/sbin/n9-clock
+command_args=run
+command_background=true
+pidfile=/run/n9-clock.pid
+
+depend() {
+	# (no "need localmount", no "provide clock": fsck waits for the clock, a circle that held up every shutdown a minute)
+	after modules udev-settle
+	before chronyd
+}
+
+start_pre() {
+	/usr/local/sbin/n9-clock load
+	return 0
+}
+
+stop_pre() {
+	/usr/local/sbin/n9-clock save
+	return 0
+}
