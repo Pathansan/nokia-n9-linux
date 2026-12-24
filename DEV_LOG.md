@@ -392,13 +392,15 @@ The helper gained bt, airplane, autotime, devname, netreset, perf, saver.
 
 - Camera: `tools/n9-cam` (one C program, static; `tools/build-n9-cam.sh`) wires the ISP up and runs exposure, white balance
   and focus on the frames; the shell (`camera_n9.rs`) starts it through `/usr/local/sbin/n9-camera`, which loads the drivers
-  with the first use. Preview 640x480 at 16.7 a second, copy 3 ms, work 36 ms. Photo 3264x2448 in 1.7 s, before the JPEG.
+  with the first use. Preview 640x480 at 16.7 a second, copy 3 ms, work 36 ms. Photo 3264x2448 saved in 2 to 4 s:
+  the helper writes the JPEG itself with libjpeg-turbo (the shell's own encoder took 6-7 s more).
   - The ISP does it all, also at full size (preview engine and resizer up to 4096 on the 3630).
   - Black level: CCDC BLCLAMP with flag 0 and dcsubval 64. White balance: coef0 = red, coef3 = blue. Black offset of the
     preview engine to 0 (its default is for another sensor).
   - The buffers are uncached: read them once with NEON into normal memory (before: 4 frames a second).
   - A change of exposure or colour shows 4-5 frames later: measure only after that, or it swings.
   - Full size gets about 2.6x less light than binned with the same settings: the still measures once more.
+  - Opening the last photo: `n9-cam show` decodes at a quarter of the size in 0.4 s; the preview pauses meanwhile.
   - Which way up is a guess (90 degrees) until someone looks: `/etc/n9/camera-rotation` (0, 90, 180, 270).
   - No video: x264 ultrafast 7.5 frames a second at 640x480, mpeg4 20 with nothing else running.
   - With the drivers loaded there is a folder /dev/media: the app sandbox put /dev/null over it and no app started. Fixed.

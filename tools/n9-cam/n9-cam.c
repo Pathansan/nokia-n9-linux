@@ -5,7 +5,9 @@
  * it up and runs exposure, white balance and focus.
  *
  *   n9-cam preview ROT        frames on stdout until it is closed
- *   n9-cam still ROT WIDE     one full-size picture on stdout
+ *   n9-cam still ROT WIDE [FILE]   one full-size picture: as a JPEG in FILE and
+ *                             a small copy on stdout, or raw on stdout
+ *   n9-cam show FILE MAX      a JPEG scaled down, not below MAX
  *
  * A frame is "N9CM", width, height, bytes per pixel (u32), then the pixels
  * (4: RGBA, 3: RGB), turned ROT degrees clockwise. A line "focus" on stdin
@@ -32,6 +34,7 @@
 #include <linux/videodev2.h>
 #include <linux/v4l2-subdev.h>
 #include <linux/v4l2-controls.h>
+#include <jpeglib.h>
 #include "omap3isp.h"
 
 #define STATE "/run/n9-cam.state"
@@ -299,18 +302,16 @@ static inline void rgb(const uint8_t *row, int x, uint8_t *o)
 }
 
 /* turned `rot` clockwise, written out in strips of whole output rows */
-static void emit(const uint8_t *src, int w, int h, int x0, int y0, int cw, int ch, int rot, int bpp)
+/* part of the picture, turned, in strips: `sink` gets n rows at a time */
+#define STRIP 16
+static void turn(const uint8_t *src, int x0, int y0, int cw, int ch, int rot, int bpp, void (*sink)(uint8_t *, int, int))
 {
-	int ow = rot % 180 ? ch : cw, oh = rot % 180 ? cw : ch, strip = 16;
-	__u32 hd[4] = { 0, ow, oh, bpp };
-	memcpy(hd, "N9CM", 4);
-	put(hd, sizeof hd);
-	uint8_t *o = malloc((size_t)ow * strip * bpp);
+	int ow = rot % 180 ? ch : cw, oh = rot % 180 ? cw : ch;
+	uint8_t *o = malloc((size_t)ow * STRIP * bpp);
 	if (!o) die("memory");
-	(void)w; (void)h;
-	if (bpp == 4) memset(o, 255, (size_t)ow * strip * bpp);
-	for (int y = 0; y < oh && !quit; y += strip) {
-		int n = oh - y < strip ? oh - y : strip;
+	if (bpp == 4) memset(o, 255, (size_t)ow * STRIP * bpp);
+	for (int y = 0; y < oh && !quit; y += STRIP) {
+		int n = oh - y < STRIP ? oh - y : STRIP;
 		if (rot % 180 == 0) {
 			for (int j = 0; j < n; j++)
 				for (int x = 0; x < ow; x++) {
@@ -328,9 +329,102 @@ static void emit(const uint8_t *src, int w, int h, int x0, int y0, int cw, int c
 				}
 			}
 		}
-		put(o, (size_t)n * ow * bpp);
+		sink(o, n, ow * bpp);
 	}
 	free(o);
+}
+
+static void to_pipe(uint8_t *o, int n, int row) { put(o, (size_t)n * row); }
+
+static void head(int w, int h, int bpp)
+{
+	__u32 hd[4] = { 0, w, h, bpp };
+	memcpy(hd, "N9CM", 4);
+	put(hd, sizeof hd);
+}
+
+static void emit(const uint8_t *src, int x0, int y0, int cw, int ch, int rot, int bpp)
+{
+	head(rot % 180 ? ch : cw, rot % 180 ? cw : ch, bpp);
+	turn(src, x0, y0, cw, ch, rot, bpp, to_pipe);
+}
+
+/* ---- the photo as a JPEG file, and a small copy of it for the pipe ---- */
+
+static struct { struct jpeg_compress_struct c; uint8_t *small; int k, sw, sh, y; } jp;
+
+static void to_jpeg(uint8_t *o, int n, int row)
+{
+	JSAMPROW r[STRIP];
+	for (int j = 0; j < n; j++) {
+		r[j] = o + j * row;
+		if ((jp.y + j) % jp.k == 0 && (jp.y + j) / jp.k < jp.sh)
+			for (int x = 0; x < jp.sw; x++) {
+				uint8_t *d = jp.small + (((size_t)(jp.y + j) / jp.k) * jp.sw + x) * 4;
+				memcpy(d, r[j] + x * jp.k * 3, 3);
+				d[3] = 255;
+			}
+	}
+	for (int j = 0; j < n; ) j += jpeg_write_scanlines(&jp.c, r + j, n - j);
+	jp.y += n;
+}
+
+static void photo(const char *path, const uint8_t *src, int x0, int y0, int cw, int ch, int rot)
+{
+	int ow = rot % 180 ? ch : cw, oh = rot % 180 ? cw : ch;
+	char tmp[512];
+	if (snprintf(tmp, sizeof tmp, "%s.part", path) >= (int)sizeof tmp) die("name too long");
+	FILE *f = fopen(tmp, "wb");
+	if (!f) die("%s: %s", tmp, strerror(errno));
+	struct jpeg_error_mgr er;
+	jp.c.err = jpeg_std_error(&er);
+	jpeg_create_compress(&jp.c);
+	jpeg_stdio_dest(&jp.c, f);
+	jp.c.image_width = ow; jp.c.image_height = oh;
+	jp.c.input_components = 3; jp.c.in_color_space = JCS_RGB;
+	jpeg_set_defaults(&jp.c);
+	jpeg_set_quality(&jp.c, 92, TRUE);
+	jp.k = (ow > oh ? ow : oh) / 160;
+	jp.sw = ow / jp.k; jp.sh = oh / jp.k;
+	if (!(jp.small = calloc((size_t)jp.sw * jp.sh, 4))) die("memory");
+	jpeg_start_compress(&jp.c, TRUE);
+	turn(src, x0, y0, cw, ch, rot, 3, to_jpeg);
+	if (quit) { fclose(f); unlink(tmp); return; }
+	jpeg_finish_compress(&jp.c);
+	/* on the disk before it gets its name: the battery may be pulled flat */
+	int bad = fflush(f) || ferror(f) || fsync(fileno(f));
+	if (fclose(f) || bad || rename(tmp, path)) { int e = errno; unlink(tmp); die("not saved: %s", strerror(e)); }
+	head(jp.sw, jp.sh, 4);
+	put(jp.small, (size_t)jp.sw * jp.sh * 4);
+}
+
+/* a photo from the disk, small enough for the screen: the decoder leaves out
+ * what is not needed, which takes a tenth of the time */
+static int show(const char *path, int max)
+{
+	struct jpeg_decompress_struct d;
+	struct jpeg_error_mgr er;
+	FILE *f = fopen(path, "rb");
+	if (!f) die("%s: %s", path, strerror(errno));
+	d.err = jpeg_std_error(&er);
+	jpeg_create_decompress(&d);
+	jpeg_stdio_src(&d, f);
+	jpeg_read_header(&d, TRUE);
+	d.out_color_space = JCS_EXT_RGBA;
+	d.scale_num = 1;
+	int big = d.image_width > d.image_height ? d.image_width : d.image_height;
+	for (d.scale_denom = 1; d.scale_denom < 8 && big / (int)(d.scale_denom * 2) >= max; ) d.scale_denom *= 2;
+	jpeg_start_decompress(&d);
+	int row = d.output_width * 4;
+	uint8_t *o = malloc(row);
+	if (!o) die("memory");
+	head(d.output_width, d.output_height, 4);
+	while (d.output_scanline < d.output_height) {
+		JSAMPROW r = o;
+		jpeg_read_scanlines(&d, &r, 1);
+		put(o, row);
+	}
+	return 0;
 }
 
 /* ---- exposure, white balance, focus ---- */
@@ -473,7 +567,8 @@ static void save(void)
 
 int main(int argc, char **argv)
 {
-	if (argc < 3) { fprintf(stderr, "n9-cam preview ROT | still ROT WIDE\n"); return 2; }
+	if (argc < 3) { fprintf(stderr, "n9-cam preview ROT | still ROT WIDE [FILE] | show FILE MAX\n"); return 2; }
+	if (!strcmp(argv[1], "show")) return show(argv[2], argc > 3 ? atoi(argv[3]) : 800);
 	int full = !strcmp(argv[1], "still"), rot = atoi(argv[2]) % 360, wide = argc > 3 && atoi(argv[3]);
 	struct sigaction sa = { .sa_handler = on_sig };	/* no restart: it ends the wait */
 	sigaction(SIGTERM, &sa, 0); sigaction(SIGINT, &sa, 0); sigaction(SIGHUP, &sa, 0);
@@ -526,7 +621,9 @@ int main(int argc, char **argv)
 			if (at < 0 || n < at) { give(i); continue; }
 			fprintf(stderr, "n9-cam: picture after %.1f s, %.0f us x%.1f\n", now() - t0, st.us, st.gain);
 			int ch = wide ? (w * 9 / 16) & ~1 : h;
-			emit(copy(i), w, h, 0, (h - ch) / 2, w, ch, rot, 3);
+			if (argc > 4) photo(argv[4], copy(i), 0, (h - ch) / 2, w, ch, rot);
+			else emit(copy(i), 0, (h - ch) / 2, w, ch, rot, 3);
+			fprintf(stderr, "n9-cam: done after %.1f s\n", now() - t0);
 			break;
 		}
 		cleanup();
@@ -548,7 +645,7 @@ int main(int argc, char **argv)
 		ssize_t r = in ? read(0, c, sizeof c - 1) : -1;
 		if (r > 0) { c[r] = 0; if (strstr(c, "focus")) want_focus = 1; }
 		else if (r == 0) in = 0;
-		if (n > 2) emit(p, w, h, 0, 0, w, h, rot, 4);
+		if (n > 2) emit(p, 0, 0, w, h, rot, 4);
 		/* a change shows four or five frames later: wait for it */
 		if (n - changed > 5 && n % 2 == 0 && !af.on) {
 			struct look l = measure(p, w, h);
