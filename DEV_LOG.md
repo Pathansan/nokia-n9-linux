@@ -339,3 +339,14 @@ The helper gained bt, airplane, autotime, devname, netreset, perf, saver.
 - Apps that play sound go on in the background, others are stopped by group and stay open.
 - Alarm: lights the screen, right time on it, ends after 10 minutes.
 - Vibration: the motor gets full power by the registers of the twl4030 and does not move; most likely the part itself.
+
+### Browsing (same day)
+- fontconfig's `58-noto.conf` names about 190 families. Skia (WebKit) decides which family names of a question are weak by
+  copying and matching the question once per name: every font lookup cost 190 x 0.35 ms and more. `local.conf` names the
+  installed families only: wikipedia.org's front page over 76 s of CPU (never finished) -> 11 s. `n9-fontrules` keeps it so.
+- The Web app (Epiphany) compiled its block list for 2 minutes at the first start, and after every update, with no page
+  before that; paused by the screen going off it began again. Now `usr/share/n9/adblock.json` (`tools/build-adblock.py`),
+  about 1 s. Its key `enable-cookie-banner` works the wrong way round: false loads a second big list.
+- Auto-rotate: the lis3lv02d is an input device, not IIO; the shell reads its `position` file. Tested with a file mounted
+  over it (`mount --bind`), not yet by turning the phone in the hand.
+- `/tmp` is on the disk and was never emptied: `wipe_tmp="YES"` in conf.d/bootmisc.

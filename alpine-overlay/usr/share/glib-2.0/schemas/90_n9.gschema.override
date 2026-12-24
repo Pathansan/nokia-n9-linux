@@ -3,3 +3,15 @@
 player='n9-video'
 play-external-default=true
 show-splash=false
+
+# one browser on the phone: nothing to ask
+[org.gnome.Epiphany]
+ask-for-default=false
+# a short list of our own (tools/build-adblock.py): the default one is compiled for two minutes before any page loads
+content-filters=['file:///usr/share/n9/adblock.json']
+
+[org.gnome.Epiphany.web]
+# reads the wrong way round: "false" loads the browser's own cookie banner list, a minute of compiling (ours has the common ones)
+enable-cookie-banner=true
+# phone pages
+user-agent='Mozilla/5.0 (X11; Linux armv7l) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile Safari/605.1.15'
