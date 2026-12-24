@@ -1,0 +1,5 @@
+#!/bin/sh
+# Pipeline, with the video helper loaded for the first video (it needs half a
+# minute after a restart): once the app is on screen, they share one core
+( sleep 9; exec nice -n 15 /usr/local/bin/n9-video --warm ) </dev/null >/dev/null 2>&1 &
+exec /usr/bin/tubefeeder "$@"

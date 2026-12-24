@@ -1,0 +1,7 @@
+#!/bin/sh
+# fontconfig's rules for fonts this phone does not have: every lookup goes
+# through all of them (a web page does hundreds). Package updates bring them back
+[ "$1" = post-commit ] || exit 0
+cd /etc/fonts/conf.d 2>/dev/null || exit 0
+rm -f 30-metric-aliases.conf 40-nonlatin.conf 65-nonlatin.conf 65-fonts-persian.conf 69-unifont.conf 80-delicious.conf
+exit 0

@@ -328,3 +328,14 @@ LE feature bit (its first query fails and ends the setup). Finds and is ready to
 
 Apps: one GStreamer plugin list for all (`n9-gstcache`, apk commit hook): Pipeline from over 40 s to 5 s.
 The helper gained bt, airplane, autotime, devname, netreset, perf, saver.
+
+## 2026-12-24 (later): QA for daily use (shell r20)
+
+- The shell started without HOME at boot: its settings were kept in /tmp, Store apps ran without their own folder. The start
+  script sets HOME, USER and the folders now. Everything under "settings lost after a restart" was this.
+- A session keyring without a password, our own file picker for the XDG portal (`cheip-portal`), loaded 25 s after start.
+- Fonts: Adwaita Sans for all, 39 faces only (surplus ones make every text lookup slower; `n9-fontrules` keeps it so).
+- Pipeline: `n9-video --warm` starts beside it; the first video after a restart still takes 40 to 60 s, later ones about 15 s.
+- Apps that play sound go on in the background, others are stopped by group and stay open.
+- Alarm: lights the screen, right time on it, ends after 10 minutes.
+- Vibration: the motor gets full power by the registers of the twl4030 and does not move; most likely the part itself.

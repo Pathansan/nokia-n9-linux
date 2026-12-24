@@ -32,6 +32,12 @@ def shell(url, title):
 if sys.argv[1:] == ["--warm"]:
     helper()
     sys.exit()
+# out of the app's process group: the shell pauses the whole group as soon as
+# its player covers the app, and the video never came
+try:
+    os.setsid()
+except OSError:
+    pass
 url = sys.argv[-1]
 shell("", "Loading the video…")
 helper()

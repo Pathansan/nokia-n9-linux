@@ -1,0 +1,8 @@
+#!/bin/sh
+modprobe zram 2>/dev/null || true
+if [ -b /dev/zram0 ]; then
+  echo lz4 > /sys/block/zram0/comp_algorithm 2>/dev/null || true
+  echo 536870912 > /sys/block/zram0/disksize 2>/dev/null || true
+  mkswap /dev/zram0 >/dev/null 2>&1 || true
+  swapon -p 100 /dev/zram0 >/dev/null 2>&1 || true
+fi

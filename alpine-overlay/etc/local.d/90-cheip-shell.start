@@ -8,6 +8,12 @@
   sleep 1
   . /var/lib/cheip/shell.env 2>/dev/null || true
   export PATH="/usr/local/lib/cheip/bin:$PATH"
+  # OpenRC starts this without them; the shell then kept its settings in /tmp
+  # and Store apps ran without a home (and a sandbox) of their own
+  export HOME=/root USER=root LOGNAME=root SHELL=/bin/sh
+  cd "$HOME"
+  # shared with every Store app (the rest of an app's home is its own)
+  mkdir -p Documents Downloads Music Pictures Videos
   export XDG_RUNTIME_DIR=/run/user/0
   export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
   export CHEIP_N9=1

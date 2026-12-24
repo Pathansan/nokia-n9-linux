@@ -30,7 +30,7 @@ PICKS = {  # Alpine package: group
 GROUP = [("Game", "Games"), ("AudioVideo", "Music and video"), ("Audio", "Music and video"), ("Video", "Music and video"), ("Graphics", "Photos and drawing"),
          ("Network", "Internet"), ("Office", "Office"), ("Education", "Learning"), ("Science", "Learning"), ("Development", "Development"), ("System", "System"), ("Utility", "Tools")]
 # desktops, session parts, installers: never offered as apps
-SKIP_PKG = re.compile(r"^(gdm|lightdm|sddm|plasma-desktop|plasma-workspace|plasma-mobile|gnome-shell|gnome-session|gnome-control-center|phosh|phoc|sxmo|cinnamon|mate-panel|xfce4-panel|xfce4-session|lxqt-session|linux-|grub|calamares|gparted|partition|alpine-|postmarketos-|cheip)")
+SKIP_PKG = re.compile(r"^(gdm|lightdm|sddm|plasma-desktop|plasma-workspace|plasma-mobile|gnome-shell|gnome-session|gnome-control-center|phosh|phoc|sxmo|cinnamon|mate-panel|xfce4-panel|xfce4-session|lxqt-session|linux-|grub|calamares|gparted|partition|alpine-|postmarketos-|cheip|mpv$)")
 
 # APKINDEX: what exists for armv7, with its download size
 pk = {}

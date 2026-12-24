@@ -141,6 +141,7 @@ linux)
 		case "$3" in
 			dialect) X="libspelling" ;;
 			mpv|celluloid|pipeline) X="yt-dlp" ;;
+			gnome-chess) X="gnuchess" ;;
 		esac
 		# the index is a day old at most
 		[ -n "$(find /var/cache/apk /lib/apk/db -name 'APKINDEX*' -mtime -1 2>/dev/null | head -n 1)" ] || apk update >> $P.log 2>&1

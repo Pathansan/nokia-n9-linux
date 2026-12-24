@@ -1,0 +1,9 @@
+#!/sbin/openrc-run
+description="Nokia N9 (RM-696) TWL5031 BCC charging watchdog daemon"
+command="/usr/local/sbin/n9-charged"
+command_background=true
+pidfile="/run/n9-charged.pid"
+depend() {
+	need localmount
+	after udev-trigger modules
+}

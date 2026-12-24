@@ -1,0 +1,74 @@
+#!/usr/bin/perl
+# Nokia N9 (RM-696) USB charging daemon.
+#
+# The TWL5031 battery charge controller (BCC) drives the bq24153/6 charger's CD
+# (charge disable) pin high unless its watchdog is kicked every few seconds.
+# Mainline has no BCC driver, so without this the charger reports "ready", no
+# fault and no current, and the phone drains its battery even on USB.
+# Register values: Nokia bme traces, https://github.com/smatkovi/n950-battery-rescue
+use strict; use warnings;
+$| = 1;
+use constant { I2C_RDWR => 0x0707, M_RD => 1 };
+my ($BCC_BUS, $BCC, $CHG_BUS, $CHG) = (0, 0x4a, 1, 0x6b);
+my $GAUGE = '/sys/class/power_supply/bq27521-0';
+my ($TMIN, $TMAX, $VMAX, $PERIOD) = (0, 450, 4_300_000, 5);	# 0.1 C, uV, s
+
+my %fh;
+sub bus { my $b = shift; $fh{$b} //= do { open(my $f, '+<', "/dev/i2c-$b") or die "i2c-$b: $!\n"; $f } }
+# One combined transfer, so kernel drivers on the same chip cannot interleave.
+sub xfer {
+	my ($b, @m) = @_;
+	my $msgs = join '', map { pack('S S S x2 P', $_->[0], $_->[1], length ${$_->[2]}, ${$_->[2]}) } @m;
+	my $arg = pack('P L', $msgs, scalar @m);
+	return defined ioctl(bus($b), I2C_RDWR, $arg);
+}
+sub rd { my ($b, $a, $r) = @_; my ($o, $i) = (chr $r, "\0");
+	return xfer($b, [$a, 0, \$o], [$a, M_RD, \$i]) ? ord $i : undef }
+sub wr { my ($b, $a, $r, $v) = @_; my $o = chr($r) . chr($v); return xfer($b, [$a, 0, \$o]) }
+sub gauge { open(my $f, '<', "$GAUGE/$_[0]") or return; my $v = <$f>; return unless defined $v; chomp $v; $v }
+sub off { wr($CHG_BUS, $CHG, 1, 0x4c) }		# CE=1: charging disabled
+
+if (@ARGV && $ARGV[0] eq '--regs') {
+	printf "bcc aa=%02x\n", rd($BCC_BUS, $BCC, 0xaa) // 0xff;
+	printf "chg %d=%02x\n", $_, rd($CHG_BUS, $CHG, $_) // 0xff for 0 .. 6;
+	exit;
+}
+my $id = rd($CHG_BUS, $CHG, 3);
+die "no bq2415x charger found\n" unless defined $id && ($id >> 5) == 2;
+
+my $run = 1;
+$SIG{TERM} = $SIG{INT} = sub { $run = 0 };
+my ($last, $hold) = ('', 0);
+while ($run) {
+	my ($uv, $t) = (gauge('voltage_now'), gauge('temp'));
+	my $why = !defined $uv || !defined $t ? 'gauge not answering'
+		: $t < $TMIN || $t > ($hold ? $TMAX - 30 : $TMAX) ? 'battery temperature out of range'
+		: $uv > $VMAX ? 'battery overvoltage' : '';
+	$hold = $why ? 1 : 0;
+	my $state;
+	if ($why) {
+		off(); $state = "charging disabled: $why";
+	} else {
+		my $a = rd($BCC_BUS, $BCC, 0xaa);
+		wr($BCC_BUS, $BCC, 0xaa, $a | 2) if defined $a;	# BCC watchdog kick, self-clearing
+		# The BCC drops its USB charge enable at every unplug, and then holds CD
+		# high after the next plug. Set it as Nokia's twl5031-bcc driver does.
+		my ($ctl, $sts) = (rd($BCC_BUS, $BCC, 0xab), rd($BCC_BUS, $BCC, 0xac));
+		wr($BCC_BUS, $BCC, 0xab, $ctl | 0x0b)	# CHGMODE_SW, SW_USBCHRG_EN, SW_CHRG_DET
+			if defined $ctl && defined $sts && $sts != 0xaa && ($sts & 4) && ($ctl & 0x0b) != 0x0b;
+		wr($CHG_BUS, $CHG, 0, 0xc0);	# reset 32 s timer, STAT on
+		wr($CHG_BUS, $CHG, 1, 0x48);	# 500 mA input limit, termination on, CE=0
+		wr($CHG_BUS, $CHG, 2, 0x8e);	# 4.20 V
+		wr($CHG_BUS, $CHG, 4, 0x19);	# 650 mA charge, 100 mA termination
+		wr($CHG_BUS, $CHG, 5, 0x04);	# LOW_CHG off
+		my $s = rd($CHG_BUS, $CHG, 0);
+		$state = !defined $s ? 'charger not answering'
+			: ('ready', 'charging', 'full', 'fault ' . ($s & 7))[($s >> 4) & 3];
+	}
+	if ($state ne $last) {
+		printf "%s (%s uV, %s uA, %s dC)\n", $state, $uv // '?', gauge('current_now') // '?', $t // '?';
+		$last = $state;
+	}
+	sleep $PERIOD;
+}
+off();

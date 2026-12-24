@@ -5,6 +5,8 @@ description="Session bus and sound for Cheip"
 depend() { need localmount dbus; after udev modules udev-settle; before local; }
 export XDG_RUNTIME_DIR=/run/user/0 HOME=/root
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+# apps' open and save dialogs: the shell's picker (cheip.portal)
+export XDG_CURRENT_DESKTOP=cheip GTK_A11Y=none NO_AT_BRIDGE=1
 run() { # name, command...
 	n=$1; shift
 	start-stop-daemon --start --background --make-pidfile --pidfile /run/n9-$n.pid \
@@ -18,10 +20,30 @@ start() {
 	run pipewire /usr/bin/pipewire
 	run wireplumber /usr/bin/wireplumber
 	run pipewire-pulse /usr/bin/pipewire-pulse
+	# where apps keep their logins; one keyring without a password, made
+	# here, so nothing ever asks for it (there is no dialog to answer)
+	if [ -x /usr/bin/gnome-keyring-daemon ]; then
+		k=$HOME/.local/share/keyrings
+		if [ ! -e $k/default ]; then
+			( umask 077; mkdir -p $k
+			printf '[keyring]\ndisplay-name=Default keyring\nctime=0\nmtime=0\nlock-on-idle=false\nlock-after=false\n' > $k/Default_keyring.keyring
+			printf Default_keyring > $k/default )
+		fi
+		( sleep 8; printf '' | setsid /usr/bin/gnome-keyring-daemon --unlock --components=secrets ) </dev/null >/dev/null 2>>/var/log/n9-session.log &
+	fi
+	# the file picker service needs seconds to start, and the first app opened
+	# waited for it: ready before that
+	if [ -x /usr/libexec/xdg-desktop-portal ]; then
+		( sleep 25; for n in org.freedesktop.impl.portal.desktop.cheip org.freedesktop.portal.Desktop; do
+			dbus-send --bus=$DBUS_SESSION_BUS_ADDRESS --type=method_call --print-reply --dest=org.freedesktop.DBus \
+				/org/freedesktop/DBus org.freedesktop.DBus.StartServiceByName string:$n uint32:0
+		done ) </dev/null >/dev/null 2>&1 &
+	fi
 	eend 0
 }
 stop() {
 	ebegin "Stopping session bus and sound"
+	killall -q gnome-keyring-daemon
 	for n in pipewire-pulse wireplumber pipewire dbus-daemon; do
 		start-stop-daemon --stop --quiet --pidfile /run/n9-$n.pid 2>/dev/null
 	done
