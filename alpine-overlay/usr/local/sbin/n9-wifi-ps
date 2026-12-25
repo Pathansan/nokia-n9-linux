@@ -13,17 +13,37 @@ iw dev $IF get power_save 2>/dev/null | grep -q ": $want" || iw dev $IF set powe
 # has one 20 MHz stream on both. So with the screen off it moves to the 2.4 GHz
 # side of the same network, if that is there and strong. Not with a Bluetooth
 # device connected: they would share the band.
+# n9-wifi-watch runs this every 20 s, so a phone that lands on 5 GHz in standby gets back: a move can fail (the router
+# let the handshake time out, and Wi-Fi went back to 5 GHz). Next try after 3 minutes; after three tries that did not
+# last, or with no 2.4 GHz side in reach, after 15.
+F=/run/n9-wifi-band	# time of the last try, tries in a row that did not last, seconds to the next
 st=$(wpa_cli -i $IF status 2>/dev/null)
-f=$(echo "$st" | sed -n 's/^freq=//p'); [ "${f:-0}" -gt 5000 ] || exit 0
+f=$(echo "$st" | sed -n 's/^freq=//p')
 now=$(cut -d. -f1 /proc/uptime)
-[ $((now - $(cat /run/n9-wifi-band 2>/dev/null || echo -9999))) -gt 900 ] || exit 0
+read -r t n w 2>/dev/null < $F || { t=-9999; n=0; w=0; }
+if [ "${f:-0}" -le 5000 ]; then
+	# still there a while after the move: it worked
+	[ "${n:-0}" = 0 ] || [ $((now - t)) -lt 120 ] || echo "$t 0 180" > $F
+	exit 0
+fi
+[ $((now - t)) -ge "${w:-180}" ] || exit 0
 bluetoothctl devices Connected 2>/dev/null | grep -q '^Device' && exit 0
-echo "$now" > /run/n9-wifi-band
+n=$((${n:-0} + 1)); if [ $n -ge 3 ]; then w=900; else w=180; fi
+echo "$now $n $w" > $F
 cur=$(echo "$st" | sed -n 's/^bssid=//p'); ssid=$(echo "$st" | sed -n 's/^ssid=//p')
 wpa_cli -i $IF scan >/dev/null; sleep 5
 to=$(wpa_cli -i $IF scan_results | awk -F'\t' -v s="$ssid" '$5 == s && $2 < 3000 && $3 > -72 { print $3, $1 }' | sort -rn | head -n 1 | cut -d' ' -f2)
-[ -n "$to" ] || exit 0
-# the 5 GHz one is only put last: it is still taken when nothing else is there
-wpa_cli -i $IF bssid_ignore "$cur" >/dev/null
-wpa_cli -i $IF roam "$to" >/dev/null
+[ -n "$to" ] || { echo "$now $n 900" > $F; exit 0; }
+# somebody switched the screen on meanwhile
+[ -e /run/cheip-screen-off ] || exit 0
+# Such a router steers devices to 5 GHz: it leaves the first knocks on 2.4 GHz unanswered, and asks one that got in to go
+# back (disable_btm: not listening, also set at the start by n9-wifi-up).
+wpa_cli -i $IF set disable_btm 1 >/dev/null
+for i in 1 2 3; do
+	# the 5 GHz one is only put last: it is still taken when nothing else is there
+	wpa_cli -i $IF bssid_ignore "$cur" >/dev/null
+	wpa_cli -i $IF roam "$to" >/dev/null; sleep 3
+	st=$(wpa_cli -i $IF status 2>/dev/null)
+	case "$st" in *wpa_state=COMPLETED*) [ "$(echo "$st" | sed -n 's/^freq=//p')" -lt 3000 ] && break ;; esac
+done
 exit 0

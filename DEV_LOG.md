@@ -445,5 +445,12 @@ Done:
 - The text console's cursor no longer blinks: each blink sent the picture to the panel again (display interrupts 9.5 -> 1 a second).
 - `n9-standby-cpu`: ondemand looks 10 times a second in standby, not 50; 50 with sound playing or a Bluetooth device connected (at 10
   the player missed 5-7 buffers in a few seconds, before 0-3). No saving measured for these last two.
-- Lead for that night, not fixed: in standby Wi-Fi went to 2.4 GHz and 8 s later back to 5 GHz (5785, seen 17:03), and stayed there with
-  22 interrupts a second. `n9-wifi-ps` looks only when the screen changes. 5 GHz cost about 90 mA more on 2026-12-24.
+
+Wi-Fi in standby (the likely reason for that night, not proven: no record of the band it was on):
+- The router steers devices to 5 GHz. It leaves the first knocks on 2.4 GHz unanswered (authentication timed out), and a phone that got
+  in went back to 5 GHz 20 s later. `n9-wifi-ps` then waited 15 minutes before the next try. 22 Wi-Fi interrupts a second on 5 GHz, 7 on
+  2.4; about 90 mA more (2026-12-24).
+- Now: `disable_btm 1` in wpa_supplicant (n9-wifi-up, n9-wifi-ps), up to three knocks a try, next try after 3 minutes, after 15 when three
+  tries in a row did not last or there is no 2.4 GHz side. `n9-wifi-watch` runs it every 20 s, as before.
+- `n9-wifi-event`: disconnects within 30 s of such a try are no drops. Three of them in half an hour would have turned the radio's power
+  save off for two hours.

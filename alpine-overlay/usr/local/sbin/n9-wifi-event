@@ -12,11 +12,13 @@ DISCONNECTED)
 	if iw dev "$IF" get power_save 2>/dev/null | grep -q ": on"; then
 		iw dev "$IF" set power_save off 2>/dev/null
 		now=$(cut -d. -f1 /proc/uptime)
+		# not a drop: n9-wifi-ps is moving to 2.4 GHz at this moment
+		read -r t _ 2>/dev/null < /run/n9-wifi-band || t=-9999
 		# the third drop from the end, half an hour back or less
 		old=$(tail -n 2 /run/n9-wifi-ps-drops 2>/dev/null | wc -l)
 		first=$(tail -n 2 /run/n9-wifi-ps-drops 2>/dev/null | head -n 1)
-		echo "$now" >> /run/n9-wifi-ps-drops
-		[ "$old" -ge 2 ] && [ $((now - first)) -lt 1800 ] && echo $((now + 7200)) > /run/n9-wifi-ps-pause
+		[ $((now - t)) -lt 30 ] || echo "$now" >> /run/n9-wifi-ps-drops
+		[ $((now - t)) -ge 30 ] && [ "$old" -ge 2 ] && [ $((now - first)) -lt 1800 ] && echo $((now + 7200)) > /run/n9-wifi-ps-pause
 	fi
 	# the file can be old and its number taken by something else by now
 	p=$(cat /run/udhcpc."$IF".pid 2>/dev/null)
