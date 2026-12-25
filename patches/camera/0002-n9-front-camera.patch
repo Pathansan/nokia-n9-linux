@@ -1,0 +1,299 @@
+Nokia N9: the front camera (TCM8500MD on CCP2), without a device tree change.
+Applies after 0001. Wiring from board-rm680-camera.c of the N9 kernel by Nokia.
+Modules only: ccs.ko and omap3-isp.ko (make M=drivers/media modules).
+
+diff -u -r a/drivers/media/i2c/ccs/ccs-core.c b/drivers/media/i2c/ccs/ccs-core.c
+--- a/drivers/media/i2c/ccs/ccs-core.c	2026-12-24 19:47:10.061629157 -0500
++++ b/drivers/media/i2c/ccs/ccs-core.c	2026-12-24 19:47:10.074692488 -0500
+@@ -1522,6 +1522,13 @@
+ 	struct i2c_client *client = v4l2_get_subdevdata(&sensor->src->sd);
+ 	u8 val;
+ 
++	/* The timing of the MIPI D-PHY: CCP2 has none of it. */
++	if (sensor->hwcfg.csi_signalling_mode ==
++	    SMIAPP_CSI_SIGNALLING_MODE_CCP2_DATA_CLOCK ||
++	    sensor->hwcfg.csi_signalling_mode ==
++	    SMIAPP_CSI_SIGNALLING_MODE_CCP2_DATA_STROBE)
++		return 0;
++
+ 	if (!sensor->ccs_limits)
+ 		return 0;
+ 
+@@ -1539,6 +1546,27 @@
+ 	return ccs_write(sensor, PHY_CTRL, val);
+ }
+ 
++/*
++ * The front camera of the Nokia N9 is not in its device tree. The OMAP3 ISP
++ * driver adds it with a software node, which has no match data.
++ */
++static const struct ccs_device ccs_n9_front_device = {
++	.flags = CCS_DEVICE_FLAG_IS_SMIA,
++};
++
++static bool ccs_is_n9_front(struct device *dev)
++{
++	return !dev->of_node && device_property_read_bool(dev, "nokia,n9-front");
++}
++
++static const struct ccs_device *ccs_match_data(struct device *dev)
++{
++	if (ccs_is_n9_front(dev))
++		return &ccs_n9_front_device;
++
++	return device_get_match_data(dev);
++}
++
+ static int ccs_power_on(struct device *dev)
+ {
+ 	struct v4l2_subdev *subdev = dev_get_drvdata(dev);
+@@ -1549,7 +1577,7 @@
+ 	 */
+ 	struct ccs_sensor *sensor =
+ 		container_of(ssd, struct ccs_sensor, ssds[0]);
+-	const struct ccs_device *ccsdev = device_get_match_data(dev);
++	const struct ccs_device *ccsdev = ccs_match_data(dev);
+ 	int rval;
+ 
+ 	rval = regulator_bulk_enable(ARRAY_SIZE(ccs_regulators),
+@@ -3276,7 +3304,7 @@
+ 			     struct ccs_sensor *sensor, char *filename,
+ 			     size_t filename_size, bool is_module)
+ {
+-	const struct ccs_device *ccsdev = device_get_match_data(&client->dev);
++	const struct ccs_device *ccsdev = ccs_match_data(&client->dev);
+ 	bool is_ccs = !(ccsdev->flags & CCS_DEVICE_FLAG_IS_SMIA);
+ 	bool is_smiapp = sensor->minfo.smiapp_version;
+ 	u16 manufacturer_id;
+@@ -3312,7 +3340,7 @@
+ 
+ static int ccs_probe(struct i2c_client *client)
+ {
+-	const struct ccs_device *ccsdev = device_get_match_data(&client->dev);
++	const struct ccs_device *ccsdev = ccs_match_data(&client->dev);
+ 	struct ccs_sensor *sensor;
+ 	const struct firmware *fw;
+ 	char filename[40];
+@@ -3342,6 +3370,22 @@
+ 	for (i = 0; i < ARRAY_SIZE(ccs_regulators); i++)
+ 		sensor->regulators[i].supply = ccs_regulators[i];
+ 
++	/* Both cameras of the N9 are on the supply of the rear one. */
++	if (ccs_is_n9_front(&client->dev)) {
++		static const char * const vana[] = { "vana" };
++		struct device *rear = bus_find_device_by_name(&i2c_bus_type,
++							      NULL, "1-0010");
++
++		if (!rear)
++			return -ENODEV;
++		rval = devm_regulator_bulk_register_supply_alias(&client->dev,
++								 vana, rear,
++								 vana, 1);
++		put_device(rear);
++		if (rval)
++			return rval;
++	}
++
+ 	rval = devm_regulator_bulk_get(&client->dev, ARRAY_SIZE(ccs_regulators),
+ 				       sensor->regulators);
+ 	if (rval) {
+diff -u -r a/drivers/media/i2c/ccs/ccs-quirk.c b/drivers/media/i2c/ccs/ccs-quirk.c
+--- a/drivers/media/i2c/ccs/ccs-quirk.c	2026-12-24 19:47:10.066531482 -0500
++++ b/drivers/media/i2c/ccs/ccs-quirk.c	2026-12-24 19:47:10.074852579 -0500
+@@ -241,7 +241,8 @@
+ 
+ static int tcm8500md_limits(struct ccs_sensor *sensor)
+ {
+-	ccs_replace_limit(sensor, CCS_L_MIN_PLL_IP_CLK_FREQ_MHZ, 0, 2700000);
++	/* 2.7 MHz, as the float the register would hold: it is converted later */
++	ccs_replace_limit(sensor, CCS_L_MIN_PLL_IP_CLK_FREQ_MHZ, 0, 0x402ccccd);
+ 
+ 	return 0;
+ }
+diff -u -r a/drivers/media/platform/ti/omap3isp/isp.c b/drivers/media/platform/ti/omap3isp/isp.c
+--- a/drivers/media/platform/ti/omap3isp/isp.c	2026-12-24 19:47:10.070801262 -0500
++++ b/drivers/media/platform/ti/omap3isp/isp.c	2026-12-24 19:47:10.078734995 -0500
+@@ -45,6 +45,9 @@
+ #include <linux/device.h>
+ #include <linux/dma-mapping.h>
+ #include <linux/i2c.h>
++#include <linux/of.h>
++#include <linux/pm_runtime.h>
++#include <linux/gpio/machine.h>
+ #include <linux/interrupt.h>
+ #include <linux/mfd/syscon.h>
+ #include <linux/module.h>
+@@ -1478,12 +1481,11 @@
+ 			isp_save_ctx(isp);
+ 			isp->has_context = 1;
+ 		}
+-		/* Reset the ISP if an entity has failed to stop. This is the
+-		 * only way to recover from such conditions.
++		/* Always reset the ISP: it recovers entities that failed to
++		 * stop, and with two sensors, CCP2 pictures after CSI-2 ones
++		 * are a pixel off (wrong colours) without it.
+ 		 */
+-		if (!media_entity_enum_empty(&isp->crashed) ||
+-		    isp->stop_failure)
+-			isp_reset(isp);
++		isp_reset(isp);
+ 		isp_iommu_disable(isp);
+ 		isp_disable_clocks(isp);
+ 	}
+@@ -2170,6 +2172,147 @@
+ 	  ISP_INTERFACE_CSI2A_PHY2, ISP_INTERFACE_CCP2B_PHY2 },
+ };
+ 
++/*
++ * The front camera of the Nokia N9, after Nokia's board-rm680-camera.c. It is
++ * not in the device tree of the kernel in the phone's flash, so it is added
++ * here with software nodes: a TCM8500MD on CCP2 (CSIPHY1), clocked by XCLKB,
++ * XSHUTDOWN on GPIO 97. It has the I2C address of the rear camera: only one of
++ * them may be powered with its clock running at a time. The slave flag makes
++ * the address another one for the I2C core only.
++ */
++static bool n9_front = true;
++module_param(n9_front, bool, 0444);
++MODULE_PARM_DESC(n9_front, "Nokia N9: use the front camera");
++
++static const struct software_node n9_front_sensor;
++static const struct software_node n9_front_isp = { .name = "n9-front-isp" };
++
++static const struct software_node n9_front_isp_port = {
++	.name = "port@0", .parent = &n9_front_isp,
++};
++
++static const struct software_node n9_front_sensor_ep;
++static const struct property_entry n9_front_isp_ep_props[] = {
++	PROPERTY_ENTRY_REF("remote-endpoint", &n9_front_sensor_ep),
++	{ }
++};
++static const struct software_node n9_front_isp_ep = {
++	.name = "endpoint@0", .parent = &n9_front_isp_port,
++	.properties = n9_front_isp_ep_props,
++};
++
++static const struct property_entry n9_front_sensor_props[] = {
++	PROPERTY_ENTRY_U32("clock-frequency", 10800000),
++	PROPERTY_ENTRY_BOOL("nokia,n9-front"),
++	{ }
++};
++static const struct software_node n9_front_sensor = {
++	.name = "n9-front-sensor", .properties = n9_front_sensor_props,
++};
++
++static const struct software_node n9_front_sensor_port = {
++	.name = "port@0", .parent = &n9_front_sensor,
++};
++
++static const u64 n9_front_link_freq[] = { 86400000 };
++static const struct property_entry n9_front_sensor_ep_props[] = {
++	PROPERTY_ENTRY_U32("bus-type", V4L2_FWNODE_BUS_TYPE_CCP2),
++	PROPERTY_ENTRY_U32("clock-lanes", 1),
++	PROPERTY_ENTRY_U32("data-lanes", 2),
++	PROPERTY_ENTRY_U32("strobe", 0),
++	PROPERTY_ENTRY_U64_ARRAY("link-frequencies", n9_front_link_freq),
++	PROPERTY_ENTRY_REF("remote-endpoint", &n9_front_isp_ep),
++	{ }
++};
++static const struct software_node n9_front_sensor_ep = {
++	.name = "endpoint@0", .parent = &n9_front_sensor_port,
++	.properties = n9_front_sensor_ep_props,
++};
++
++static const struct software_node *n9_front_nodes[] = {
++	&n9_front_isp, &n9_front_isp_port, &n9_front_isp_ep,
++	&n9_front_sensor, &n9_front_sensor_port, &n9_front_sensor_ep, NULL
++};
++
++static struct gpiod_lookup_table n9_front_gpios = {
++	.dev_id = "1-1010",
++	.table = {
++		GPIO_LOOKUP("gpio-96-127", 1, "xshutdown", GPIO_ACTIVE_HIGH),
++		{ }
++	},
++};
++
++static void isp_n9_front_add(struct isp_device *isp)
++{
++	struct i2c_board_info info = {
++		.type = "smia", .addr = 0x10, .flags = I2C_CLIENT_SLAVE,
++		.swnode = &n9_front_sensor,
++	};
++	struct isp_async_subdev *isd;
++	struct i2c_adapter *adap;
++	struct i2c_client *client;
++	struct device *rear;
++	unsigned int i;
++
++	if (!n9_front || !of_machine_is_compatible("nokia,omap3-n9"))
++		return;
++
++	/* The rear camera switches itself off a second after its probe. */
++	rear = bus_find_device_by_name(&i2c_bus_type, NULL, "1-0010");
++	if (!rear)
++		return;
++	for (i = 0; i < 40 && rear->driver && !pm_runtime_suspended(rear); i++)
++		msleep(100);
++	i = !rear->driver || pm_runtime_suspended(rear);
++	put_device(rear);
++	if (!i) {
++		dev_warn(isp->dev, "N9 front camera: the rear one stays on\n");
++		return;
++	}
++
++	if (clk_register_clkdev(isp->xclks[1].clk, NULL, "1-1010"))
++		return;
++	if (software_node_register_node_group(n9_front_nodes))
++		return;
++	gpiod_add_lookup_table(&n9_front_gpios);
++
++	adap = i2c_get_adapter(1);
++	if (!adap)
++		goto out;
++	client = i2c_new_client_device(adap, &info);
++	i2c_put_adapter(adap);
++	if (IS_ERR(client)) {
++		dev_warn(isp->dev, "N9 front camera: %ld\n", PTR_ERR(client));
++		goto out;
++	}
++	/* The rear camera must not wait for a front one that is not there. */
++	if (!client->dev.driver) {
++		dev_warn(isp->dev, "N9 front camera: no answer\n");
++		goto out_client;
++	}
++
++	isd = v4l2_async_nf_add_fwnode(&isp->notifier,
++				       software_node_fwnode(&n9_front_sensor),
++				       struct isp_async_subdev);
++	if (IS_ERR(isd))
++		goto out_client;
++
++	isd->bus.interface = ISP_INTERFACE_CCP2B_PHY1;
++	isd->bus.bus.ccp2.lanecfg.clk.pos = 1;
++	isd->bus.bus.ccp2.lanecfg.data[0].pos = 2;
++	/* selects the pins: without it the receiver never sees a frame */
++	isd->bus.bus.ccp2.ccp2_mode = ISP_CCP2_MODE_CCP2;
++	isd->bus.bus.ccp2.vpclk_div = 2;
++	isd->bus.bus.ccp2.vp_clk_pol = 1;
++	return;
++
++out_client:
++	i2c_unregister_device(client);
++out:
++	gpiod_remove_lookup_table(&n9_front_gpios);
++	software_node_unregister_node_group(n9_front_nodes);
++}
++
+ static int isp_parse_of_endpoints(struct isp_device *isp)
+ {
+ 	struct fwnode_handle *ep;
+@@ -2259,6 +2402,8 @@
+ 		fwnode_handle_put(ep);
+ 	}
+ 
++	isp_n9_front_add(isp);
++
+ 	return 0;
+ }
+ 

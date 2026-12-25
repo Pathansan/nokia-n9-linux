@@ -411,3 +411,16 @@ The helper gained bt, airplane, autotime, devname, netreset, perf, saver.
 - Wi-Fi: on 5 GHz the firmware hands on every beacon, whatever is in the filter table (tried with each rule and none): 20
   interrupts a second, 247 mA. On 2.4 GHz 6-8, 155 mA. `n9-wifi-ps` moves to the 2.4 GHz side of the same network when the
   screen goes off (signal over -72 dBm, no Bluetooth device connected, at most every 15 minutes).
+
+## 2026-12-24 (night): the front camera
+- Toshiba TCM8500MD, 648x488, fixed focus, on CCP2 (CSIPHY1); wiring from Nokia's board file. `patches/camera/0002`: ccs.ko and
+  omap3-isp.ko only, no device tree change, nothing flashed. Same I2C address (0x10) as the rear one: only one may be on.
+- What it took: no D-PHY setup for CCP2; the link limit of this sensor in ccs-quirk.c is a float register (2.7 = 0x402ccccd);
+  CCP2 mode bit (IO_OUT_SEL) in the receiver; width 648.
+- Green or purple pictures after the rear camera had run: colours one pixel off, with every ISP register the same. An ISP reset
+  each time it is released cures it (3 of 3 switches wrong without it before, none with it).
+- `n9-cam -f`: preview mirrored, photo not (640x480, 0.6 s). A switch takes 0.35 s, was 1.6: the waiting helper sets the other
+  sensor's autosuspend delay to 0. 34 starts at random moments plus cancelled ones: longest 0.44 s, no stop timeout.
+- `/etc/n9/front-camera` turns it on in the shell; its content is the rotation: 90 (the owner looked: 270 was upside down).
+  The rear one's 90 is confirmed too. Held sideways, the front picture turns the other way than the rear one (shell c1a930b).
+- After use both sensors are off and cam_pwrdm is in RET. Standby current was not measured again.

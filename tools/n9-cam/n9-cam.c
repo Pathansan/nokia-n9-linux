@@ -7,6 +7,7 @@
  *   n9-cam preview ROT        frames on stdout until it is closed
  *   n9-cam still ROT WIDE [FILE]   one full-size picture: as a JPEG in FILE and
  *                             a small copy on stdout, or raw on stdout
+ *   n9-cam -f ...            the front camera: its preview is a mirror image
  *   n9-cam show FILE MAX      a JPEG scaled down, not below MAX
  *
  * A frame is "N9CM", width, height, bytes per pixel (u32), then the pixels
@@ -34,10 +35,16 @@
 #include <linux/videodev2.h>
 #include <linux/v4l2-subdev.h>
 #include <linux/v4l2-controls.h>
+#ifndef V4L2_CID_CCS_ANALOGUE_GAIN_M0	/* linux/ccs.h */
+#define V4L2_CID_CCS_ANALOGUE_GAIN_M0 (V4L2_CID_USER_CCS_BASE + 1)
+#define V4L2_CID_CCS_ANALOGUE_GAIN_C0 (V4L2_CID_USER_CCS_BASE + 2)
+#define V4L2_CID_CCS_ANALOGUE_GAIN_M1 (V4L2_CID_USER_CCS_BASE + 3)
+#define V4L2_CID_CCS_ANALOGUE_GAIN_C1 (V4L2_CID_USER_CCS_BASE + 4)
+#endif
 #include <jpeglib.h>
 #include "omap3isp.h"
 
-#define STATE "/run/n9-cam.state"
+#define STATE (front ? "/run/n9-cam-front.state" : "/run/n9-cam.state")
 #define die(...) do { fprintf(stderr, "n9-cam: " __VA_ARGS__); fprintf(stderr, "\n"); cleanup(); exit(1); } while (0)
 
 enum { PIX, BIN, SCA, CSI, CCDC, PREV, RSZ, OUT, NENT };
@@ -45,6 +52,12 @@ static const char *names[NENT] = {
 	"imx125 pixel_array", "imx125 binner", "imx125 scaler", "OMAP3 ISP CSI2a",
 	"OMAP3 ISP CCDC", "OMAP3 ISP preview", "OMAP3 ISP resizer", "OMAP3 ISP resizer output",
 };
+/* the one over the screen: 648x488, fixed focus, on the older CCP2 link */
+static const char *front_names[NENT] = {
+	"tcm8500md pixel_array", "tcm8500md binner", 0, "OMAP3 ISP CCP2",
+	"OMAP3 ISP CCDC", "OMAP3 ISP preview", "OMAP3 ISP resizer", "OMAP3 ISP resizer output",
+};
+static int front, mirror;
 static struct { __u32 id; int fd; } ent[NENT];
 static int streaming, nbuf;
 static volatile sig_atomic_t quit;
@@ -81,6 +94,7 @@ static void find(int md)
 	struct media_entity_desc d = { .id = MEDIA_ENT_ID_FLAG_NEXT };
 	while (!ioctl(md, MEDIA_IOC_ENUM_ENTITIES, &d)) {
 		for (int i = 0; i < NENT; i++) {
+			if (!names[i]) continue;
 			size_t n = strlen(names[i]);
 			/* the sensor's names end in its address */
 			if (!strncmp(d.name, names[i], n) && (!d.name[n] || (i <= SCA && d.name[n] == ' '))) {
@@ -92,7 +106,7 @@ static void find(int md)
 		d.id |= MEDIA_ENT_ID_FLAG_NEXT;
 	}
 	for (int i = 0; i < NENT; i++)
-		if (!ent[i].id) die("%s not found", names[i]);
+		if (names[i] && !ent[i].id) die("%s not found", names[i]);
 }
 
 static void unlink_all(int md)
@@ -158,15 +172,25 @@ static double line_us;
 /* the sensor to a w x h picture on the resizer's output */
 static void setup(int full, int w, int h)
 {
-	const __u32 raw = MEDIA_BUS_FMT_SRGGB10_1X10;
+	const __u32 raw = front ? MEDIA_BUS_FMT_SGRBG10_1X10 : MEDIA_BUS_FMT_SRGGB10_1X10;
 	int sw = full ? 3568 : 1784, sh = full ? 2464 : 1232;
+	struct v4l2_mbus_framefmt f;
+	if (front) {
+		full = 0; sw = 648; sh = 488;
+		sel(PIX, 0, V4L2_SEL_TGT_CROP, 0, 0, sw, sh);
+		fmt(BIN, 0, raw, sw, sh);
+		sel(BIN, 0, V4L2_SEL_TGT_COMPOSE, 0, 0, sw, sh);
+		f = fmt(BIN, 1, raw, sw, sh);
+		goto isp;
+	}
 	/* widths divisible by 4 or the bus slips: 3568, not 3572 */
 	sel(PIX, 0, V4L2_SEL_TGT_CROP, 2, 0, 3568, 2464);
 	fmt(BIN, 0, raw, 3568, 2464);
 	sel(BIN, 0, V4L2_SEL_TGT_COMPOSE, 0, 0, sw, sh);
 	fmt(SCA, 0, raw, sw, sh);
 	sel(SCA, 0, V4L2_SEL_TGT_COMPOSE, 0, 0, sw, sh);
-	struct v4l2_mbus_framefmt f = fmt(SCA, 1, raw, sw, sh);
+	f = fmt(SCA, 1, raw, sw, sh);
+isp:
 	fmt(CSI, 0, f.code, f.width, f.height);
 	f = fmt(CSI, 1, f.code, f.width, f.height);
 	fmt(CCDC, 0, f.code, f.width, f.height);
@@ -181,6 +205,15 @@ static void setup(int full, int w, int h)
 	sel(RSZ, 0, V4L2_SEL_TGT_CROP, ((int)(f.width - cw) / 2) & ~1, ((int)f.height - ch) / 2 & ~1, cw, ch);
 	f = fmt(RSZ, 1, f.code, w, h);
 	if ((int)f.width != w || (int)f.height != h) die("size %dx%d, not %dx%d", f.width, f.height, w, h);
+	if (getenv("N9CAM_LOG"))
+		for (int e = 0; e < OUT; e++)
+			for (int pad = 0; names[e] && pad < 3; pad++) {
+				struct v4l2_subdev_format g = { .which = V4L2_SUBDEV_FORMAT_ACTIVE, .pad = pad };
+				if (!ioctl(ent[e].fd, VIDIOC_SUBDEV_G_FMT, &g))
+					fprintf(stderr, "n9-cam: %s:%d %dx%d %04x\n", names[e], pad, g.format.width, g.format.height, g.format.code);
+			}
+	/* 34 frames a second are twice what there is time for: half, and more light */
+	if (front) ctrl_set(V4L2_CID_VBLANK, 555);
 	double rate = ctrl_get(V4L2_CID_PIXEL_RATE);
 	line_us = rate > 0 ? (sw + ctrl_get(V4L2_CID_HBLANK)) / rate * 1e6 : 24;
 	fprintf(stderr, "n9-cam: %dx%d, line %.2f us, exposure up to %ld lines, frame blank %ld\n", w, h, line_us, ctrl_max(V4L2_CID_EXPOSURE), ctrl_get(V4L2_CID_VBLANK));
@@ -195,13 +228,29 @@ static void colour(void)
 	struct omap3isp_ccdc_update_config cc = { .update = OMAP3ISP_CCDC_BLCLAMP, .flag = 0, .bclamp = &bc };
 	if (ioctl(ent[CCDC].fd, VIDIOC_OMAP3ISP_CCDC_CFG, &cc)) fprintf(stderr, "n9-cam: black level: %s\n", strerror(errno));
 	int r = lrint(st.r * 32), b = lrint(st.b * 32);
-	struct omap3isp_prev_wbal wb = { .dgain = 0x100, .coef0 = r > 255 ? 255 : r, .coef1 = 32, .coef2 = 32, .coef3 = b > 255 ? 255 : b };
+	r = r > 255 ? 255 : r; b = b > 255 ? 255 : b;
+	struct omap3isp_prev_wbal wb = { .dgain = 0x100, .coef0 = r, .coef1 = 32, .coef2 = 32, .coef3 = b };
+	if (front) { wb.coef0 = wb.coef3 = 32; wb.coef1 = r; wb.coef2 = b; }	/* its first pixel is a green one */
 	const char *t = getenv("N9CAM_WB");	/* c0,c1,c2,c3 to find out which is which */
 	if (t) { int c[4]; if (sscanf(t, "%d,%d,%d,%d", c, c + 1, c + 2, c + 3) == 4) { wb.coef0 = c[0]; wb.coef1 = c[1]; wb.coef2 = c[2]; wb.coef3 = c[3]; } }
 	/* the driver starts with a black offset of its own, for another sensor */
 	struct omap3isp_prev_blkadj ba = { 0, 0, 0 };
 	struct omap3isp_prev_update_config pc = { .update = OMAP3ISP_PREV_WB | OMAP3ISP_PREV_BLKADJ, .flag = OMAP3ISP_PREV_WB | OMAP3ISP_PREV_BLKADJ, .wbal = &wb, .blkadj = &ba };
 	if (ioctl(ent[PREV].fd, VIDIOC_OMAP3ISP_PRV_CFG, &pc)) fprintf(stderr, "n9-cam: colour: %s\n", strerror(errno));
+}
+
+/* the gain register for a gain: (m0 x + c0) / (m1 x + c1) = g */
+static int gain_code(double g)
+{
+	if (!front) return lrint(256 - 256 / g);
+	static double m0, c0, m1, c1; static int have;
+	if (!have++) {
+		m0 = (int16_t)ctrl_get(V4L2_CID_CCS_ANALOGUE_GAIN_M0); c0 = (int16_t)ctrl_get(V4L2_CID_CCS_ANALOGUE_GAIN_C0);
+		m1 = (int16_t)ctrl_get(V4L2_CID_CCS_ANALOGUE_GAIN_M1); c1 = (int16_t)ctrl_get(V4L2_CID_CCS_ANALOGUE_GAIN_C1);
+		fprintf(stderr, "n9-cam: gain (%g x + %g) / (%g x + %g), up to %ld\n", m0, c0, m1, c1, ctrl_max(V4L2_CID_ANALOGUE_GAIN));
+	}
+	double d = g * m1 - m0, x = d ? (c0 - g * c1) / d : 0;
+	return lrint(fmin(fmax(x, 0), ctrl_max(V4L2_CID_ANALOGUE_GAIN)));
 }
 
 static void exposure(void)
@@ -213,11 +262,12 @@ static void exposure(void)
 	if (g < 1) g = 1;
 	if (g > 8) g = 8;
 	ctrl_set(V4L2_CID_EXPOSURE, l);
-	ctrl_set(V4L2_CID_ANALOGUE_GAIN, lrint(256 - 256 / g));
+	ctrl_set(V4L2_CID_ANALOGUE_GAIN, gain_code(g));
 }
 
 static void lens(int pos)
 {
+	if (front) return;
 	char s[8];
 	int fd = open(lens_path, O_WRONLY | O_CLOEXEC);
 	if (fd < 0) return;
@@ -252,7 +302,7 @@ static void start(int w, int h, int n)
 static int take(void)
 {
 	struct pollfd p = { .fd = ent[OUT].fd, .events = POLLIN };
-	int r = poll(&p, 1, 4000);
+	int r = poll(&p, 1, getenv("N9CAM_WAIT") ? atoi(getenv("N9CAM_WAIT")) * 1000 : 4000);
 	if (r < 0 && errno == EINTR) return -1;
 	if (r <= 0) die("no picture from the sensor");
 	struct v4l2_buffer b = { .type = V4L2_BUF_TYPE_VIDEO_CAPTURE, .memory = V4L2_MEMORY_MMAP };
@@ -315,13 +365,13 @@ static void turn(const uint8_t *src, int x0, int y0, int cw, int ch, int rot, in
 		if (rot % 180 == 0) {
 			for (int j = 0; j < n; j++)
 				for (int x = 0; x < ow; x++) {
-					int sx = rot ? cw - 1 - x : x, sy = rot ? ch - 1 - (y + j) : y + j;
+					int sx = !!rot != mirror ? cw - 1 - x : x, sy = rot ? ch - 1 - (y + j) : y + j;
 					rgb(src + (y0 + sy) * stride, x0 + sx, o + ((size_t)j * ow + x) * bpp);
 				}
 		} else {
 			/* along the source's rows: they are what is next in memory */
 			for (int x = 0; x < ow; x++) {
-				int sy = rot == 90 ? ch - 1 - x : x;
+				int sy = (rot == 90) != mirror ? ch - 1 - x : x;
 				const uint8_t *row = src + (y0 + sy) * stride;
 				for (int j = 0; j < n; j++) {
 					int sx = rot == 90 ? y + j : cw - 1 - (y + j);
@@ -558,15 +608,48 @@ static void load(void)
 }
 static void save(void)
 {
-	FILE *f = fopen(STATE ".new", "w");
+	FILE *f = fopen("/run/n9-cam.new", "w");
 	if (!f) return;
 	fprintf(f, "%f %f %f %f %d\n", st.us, st.gain, st.r, st.b, st.lens);
 	fclose(f);
-	rename(STATE ".new", STATE);
+	rename("/run/n9-cam.new", STATE);
+}
+
+static void put_file(const char *p, const char *t)
+{
+	int fd = open(p, O_WRONLY | O_CLOEXEC);
+	if (fd < 0) return;
+	if (write(fd, t, strlen(t)) < 0) fprintf(stderr, "n9-cam: %s: %s\n", p, strerror(errno));
+	close(fd);
+}
+
+/* both sensors have one address on the bus: the other must be off. It would
+ * stay on for a second after its last use: not while this one waits */
+static void wait_other_off(void)
+{
+	static const char *delay[2] = { "/sys/bus/i2c/devices/1-0010/power/autosuspend_delay_ms", "/sys/bus/i2c/devices/1-1010/power/autosuspend_delay_ms" };
+	put_file(delay[!front], "0");
+	put_file(delay[front], "1000");
+	const char *p = front ? "/sys/bus/i2c/devices/1-0010/power/runtime_status" : "/sys/bus/i2c/devices/1-1010/power/runtime_status";
+	for (int i = 0; i < 150 && !quit; i++) {
+		char t[16] = "";
+		int fd = open(p, O_RDONLY | O_CLOEXEC);
+		if (fd < 0) return;
+		ssize_t n = read(fd, t, sizeof t - 1);
+		close(fd);
+		if (n > 0 && !strncmp(t, "suspended", 9)) return;
+		usleep(20000);
+	}
+	if (!quit) die("the other camera stays on");
 }
 
 int main(int argc, char **argv)
 {
+	if (argc > 1 && !strcmp(argv[1], "-f")) {
+		front = 1;
+		memcpy(names, front_names, sizeof names);
+		argv++; argc--;
+	}
 	if (argc < 3) { fprintf(stderr, "n9-cam preview ROT | still ROT WIDE [FILE] | show FILE MAX\n"); return 2; }
 	if (!strcmp(argv[1], "show")) return show(argv[2], argc > 3 ? atoi(argv[3]) : 800);
 	int full = !strcmp(argv[1], "still"), rot = atoi(argv[2]) % 360, wide = argc > 3 && atoi(argv[3]);
@@ -578,13 +661,17 @@ int main(int argc, char **argv)
 	int lk = open("/run/n9-cam.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
 	while (lk >= 0 && flock(lk, LOCK_EX) && errno == EINTR)
 		if (quit) return 0;
+	wait_other_off();
+	if (quit) return 0;	/* switched again meanwhile */
 	int md = open("/dev/media0", O_RDWR | O_CLOEXEC);
 	if (md < 0) die("no camera: %s", strerror(errno));
 	find(md);
 	unlink_all(md);
+	if (front) lnk(md, BIN, 1, CSI, 0);
 	lnk(md, CSI, 1, CCDC, 0); lnk(md, CCDC, 2, PREV, 0); lnk(md, PREV, 1, RSZ, 0); lnk(md, RSZ, 1, OUT, 0);
 	load();
-	int w = full ? 3264 : 640, h = full ? 2448 : 480;
+	int w = full && !front ? 3264 : 640, h = full && !front ? 2448 : 480;
+	mirror = front && !full;	/* like a mirror, but the photo as others see it */
 	setup(full, w, h);
 	exposure();
 	colour();
@@ -630,7 +717,7 @@ int main(int argc, char **argv)
 		return quit;
 	}
 	fcntl(0, F_SETFL, O_NONBLOCK);
-	int changed = 0, want_focus = 1, moved = 0, in = 1;
+	int changed = 0, want_focus = !front, moved = 0, in = 1;
 	double detail = 0, last = 0, tc = 0, tw = 0;
 	while (!quit) {
 		int i = take();
@@ -643,7 +730,7 @@ int main(int argc, char **argv)
 		if (n == 1) lens(st.lens >= 0 ? st.lens : 300);
 		char c[64];
 		ssize_t r = in ? read(0, c, sizeof c - 1) : -1;
-		if (r > 0) { c[r] = 0; if (strstr(c, "focus")) want_focus = 1; }
+		if (r > 0) { c[r] = 0; if (strstr(c, "focus")) want_focus = !front; }
 		else if (r == 0) in = 0;
 		if (n > 2) emit(p, 0, 0, w, h, rot, 4);
 		/* a change shows four or five frames later: wait for it */
@@ -664,7 +751,7 @@ int main(int argc, char **argv)
 			/* another subject: the detail changed and stays changed */
 			if (detail == 0) detail = s;
 			moved = (s < detail * .55 || s > detail * 1.8) ? moved + 1 : 0;
-			if (moved > 12) { moved = 0; want_focus = 1; }
+			if (moved > 12) { moved = 0; want_focus = !front; }
 		}
 		tc += t2 - t1; tw += now() - t2;
 		if (n % 30 == 0) save();

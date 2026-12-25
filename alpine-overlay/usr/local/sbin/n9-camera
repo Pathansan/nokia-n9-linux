@@ -1,5 +1,5 @@
 #!/bin/sh
-# The rear camera for the shell. Its drivers load with the first use: they are
+# The cameras for the shell. Its drivers load with the first use: they are
 # not needed before, and stay (removing them can hang).
 if [ ! -e /dev/media0 ] || [ ! -e /sys/bus/i2c/devices/1-000e/position ]; then
 	for m in leds-as3645a ccs omap3-isp n9-lens; do modprobe $m 2>/dev/null; done
@@ -7,4 +7,6 @@ if [ ! -e /dev/media0 ] || [ ! -e /sys/bus/i2c/devices/1-000e/position ]; then
 	i=0; while [ ! -e /dev/media0 ] && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
 	sleep 0.3
 fi
+# links nobody uses: shells before r27 could not start Store apps with this folder there
+[ -d /dev/media ] && rm -rf /dev/media
 exec /usr/local/bin/n9-cam "$@"
