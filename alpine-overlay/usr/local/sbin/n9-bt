@@ -1,0 +1,35 @@
+#!/bin/sh
+# n9-bt update [seconds]: Bluetooth's serial port is open only while Bluetooth can be used.
+# While the port is open its driver allows the CPU 0.5 ms to wake up, which rules out the deep
+# sleep (C5 needs 10 ms), also with Bluetooth switched off. So the driver is taken off the port
+# when Bluetooth is off, and in standby when nothing is connected; it comes back with the screen.
+# Measured 2026-12-25, unplugged standby: C5 0 -> 60 % of the time, about 10 mA less.
+# Price: a paired headset cannot connect by itself while the screen is off.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+D=/sys/bus/serial/drivers/nokia-bluetooth; P=serial0-0; V=/var/lib/cheip
+call() { timeout "$1" gdbus call --system --dest org.bluez --object-path "$2" --method "$3" "$4" "$5" "$6" 2>/dev/null; }
+# not knowing counts as connected: never cut off somebody's headphones
+connected() {
+	o=$(timeout 5 gdbus call --system --dest org.bluez --object-path / --method org.freedesktop.DBus.ObjectManager.GetManagedObjects 2>/dev/null) || return 0
+	case "$o" in *"'Connected': <true>"*) return 0 ;; esac
+	return 1
+}
+wanted() {
+	[ -e $V/bt-on ] && [ ! -e $V/airplane ] || return 1
+	[ ! -e /run/cheip-screen-off ] || connected
+}
+[ "$1" = update ] && [ -d $D ] || { echo "usage: n9-bt update [seconds to wait first]"; exit 1; }
+sleep "${2:-0}"
+exec 9>/run/n9-bt.lock; flock 9
+if [ -e $D/$P ]; then
+	wanted || { echo $P > $D/unbind; logger -t n9-bt "port released"; /usr/local/sbin/n9-standby-cpu; }
+elif wanted; then
+	echo $P > $D/bind || exit 1
+	# the firmware takes a second or two
+	for i in 1 2 3 4 5 6 7 8 9 10; do
+		sleep 1
+		call 8 /org/bluez/hci0 org.freedesktop.DBus.Properties.Set org.bluez.Adapter1 Powered '<true>' >/dev/null && { logger -t n9-bt "back"; exit 0; }
+	done
+	logger -t n9-bt "did not come back"; exit 1
+fi
+exit 0

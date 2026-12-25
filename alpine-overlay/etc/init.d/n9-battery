@@ -1,0 +1,10 @@
+#!/sbin/openrc-run
+description="Battery record, and a clean switch-off before it is empty"
+command=/usr/local/sbin/n9-battery
+command_background=true
+pidfile=/run/n9-battery.pid
+
+depend() {
+	need localmount
+	after udev-trigger modules n9-clock bluetooth
+}

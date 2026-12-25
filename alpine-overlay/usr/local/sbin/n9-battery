@@ -1,0 +1,72 @@
+#!/bin/sh
+# n9-battery: a record of the battery every 10 minutes, and a clean switch-off before it is empty.
+#
+# The record, /var/log/n9-battery.csv (one older file, .1; 256 KB each, about two weeks), is for finding out where
+# a night's charge went. mA: minus is out of the battery; average and largest drain of a reading a minute.
+# cpu, c5: per cent of the time busy / in deep sleep. core, per, dss: falls into low power a second.
+#
+# Switch-off: the voltage falls under load (about 0.15 ohm), so that part is added back first. At 3.40 V after that, or
+# 3.20 V as read, four times in a row 15 s apart, and never with the cable in.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+: "${G:=/sys/class/power_supply/bq27521-0}" "${LOG:=/var/log/n9-battery.csv}" "${RUN:=/run/n9-battery}" "${OFF:=/usr/libexec/cheip/cheip-helper power off}"
+: "${VBUS:=/sys/devices/platform/68000000.ocp/48070000.i2c/i2c-0/0-0048/48070000.i2c:twl@48:twl4030-usb/vbus}"
+: "${EVERY:=60}" "${QUICK:=15}" "${ROWS:=10}" "${LOW:=3400}" "${FLOOR:=3200}" "${MAXLOG:=262144}"
+HEAD="time,mV,mA_avg,mA_drain_max,percent,status,cable,screen,bt_port,cpu,c5,core,per,dss,wifi_MHz,busiest"
+mkdir -p "$RUN"
+
+# counters since the start: uptime busy c5 core per dss
+counters() {
+	read -r up _ < /proc/uptime
+	read -r _ u n s _ _ q sq _ < /proc/stat
+	c5=$(cat /sys/devices/system/cpu/cpu0/cpuidle/state4/time 2>/dev/null)
+	d=$(sed -n 's/^\(core\|per\|dss\)_pwrdm (.*OFF:\([0-9]*\),RET:\([0-9]*\),INA.*/\1 \2 \3/p' /sys/kernel/debug/pm_debug/count 2>/dev/null |
+		awk '{ v[$1] = $2 + $3 } END { print v["core"] + 0, v["per"] + 0, v["dss"] + 0 }')
+	echo "$up $((u + n + s + q + sq)) ${c5:-0} $d"
+}
+procs() { cat /proc/[0-9]*/stat 2>/dev/null | sed 's/^\([0-9]*\) (\(.*\)) . /\1|\2|/' | awk -F'|' '{ split($3, f, " "); gsub(/[ ,]/, "_", $2); print $1 "|" $2, f[11] + f[12] }'; }
+row() {
+	counters > "$RUN/c1"; procs > "$RUN/p1"
+	[ -s "$RUN/c0" ] || { cp "$RUN/c1" "$RUN/c0"; cp "$RUN/p1" "$RUN/p0"; }
+	set -- $(cat "$RUN/c0" "$RUN/c1" | awk 'NR == 1 { split($0, a) } NR == 2 { t = $1 - a[1]; if (t < 1) t = 1
+		printf "%.0f %.1f,%.0f,%.1f,%.1f,%.1f", t, ($2 - a[2]) / t, ($3 - a[3]) / t / 10000, ($4 - a[4]) / t, ($5 - a[5]) / t, ($6 - a[6]) / t }')
+	top=$(awk -v t="$1" 'NR == FNR { a[$1] = $2; next } { d = $2 - a[$1]; if (d > 0) { split($1, n, "|"); printf "%.1f%% %s\n", d / t, n[2] } }' "$RUN/p0" "$RUN/p1" |
+		sort -rn | head -n 3 | tr '\n' ' ')
+	mhz=$(wpa_cli -i wlan0 status 2>/dev/null | sed -n 's/^freq=//p')
+	[ -e /run/cheip-screen-off ] && scr=off || scr=on
+	[ -e /sys/bus/serial/drivers/nokia-bluetooth/serial0-0 ] && bt=open || bt=closed
+	[ "$(stat -c %s "$LOG" 2>/dev/null || echo 0)" -gt "$MAXLOG" ] && mv -f "$LOG" "$LOG.1"
+	[ -s "$LOG" ] || echo "$HEAD" > "$LOG"
+	echo "$(date '+%F %T'),$mv,$((sum / cnt)),$max,$(cat "$G/capacity" 2>/dev/null),$st,$cable,$scr,$bt,$2,${mhz:--},${top% }" >> "$LOG"
+	mv -f "$RUN/c1" "$RUN/c0"; mv -f "$RUN/p1" "$RUN/p0"
+	sum=0; cnt=0; max=0
+}
+note() { echo "$(date '+%F %T'),$1" >> "$LOG"; logger -t n9-battery "$1"; }
+
+sum=0; cnt=0; max=0; low=0; old=; n=0
+note "# started"
+while :; do
+	wait=$EVERY
+	if read -r uv < "$G/voltage_now" && read -r ua < "$G/current_now" && read -r st < "$G/status"; then
+		mv=$((uv / 1000)); ma=$((ua / 1000)); read -r cable < "$VBUS" || cable=unknown
+		sum=$((sum + ma)); cnt=$((cnt + 1)); [ $((-ma)) -gt $max ] && max=$((-ma))
+		# --- nearly empty?
+		if [ "$cable" != on ] && [ "$ma" -lt 0 ] && [ "$st" != Charging ] && [ "$mv" -gt 2000 ]; then
+			rest=$((mv - ma * 15 / 100))
+			[ $rest -lt $((LOW + 100)) ] && wait=$QUICK
+			if [ $rest -le "$LOW" ] || [ $mv -le "$FLOOR" ]; then low=$((low + 1)); else low=0; fi
+			if [ $low -ge 4 ]; then
+				row; note "# empty: $mv mV at $ma mA ($rest mV at rest), switching off"; sync
+				# should the orderly way hang, the plain one: a stuck phone would run the battery flat after all
+				[ -n "$DRY" ] || setsid sh -c 'sleep 120; sync; poweroff -f' >/dev/null 2>&1 </dev/null &
+				$OFF; exit 0
+			fi
+		else low=0; fi
+		# --- the record
+		if [ "$cable" != "$old" ] || [ $cnt -ge "$ROWS" ]; then row; old=$cable; fi
+	fi
+	# headphones that left during standby: the port can close now
+	n=$((n + 1)); [ $((n % 5)) = 0 ] && [ -e /sys/bus/serial/drivers/nokia-bluetooth/serial0-0 ] && [ -z "$DRY" ] && /usr/local/sbin/n9-bt update >/dev/null 2>&1
+	# music that began or ended during standby
+	[ -n "$DRY" ] || /usr/local/sbin/n9-standby-cpu
+	sleep "$wait"
+done

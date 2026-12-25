@@ -91,17 +91,21 @@ bt)
 		: > /var/lib/cheip/bt-on
 		[ -e /var/lib/cheip/airplane ] && exit 0
 		rc-service bluetooth status >/dev/null 2>&1 || rc-service bluetooth start >/dev/null 2>&1
+		/usr/local/sbin/n9-bt update >/dev/null 2>&1
+		# standby: it starts when the screen comes on
+		[ -e /run/cheip-screen-off ] && [ ! -e /sys/class/bluetooth/hci0 ] && exit 0
 		for i in 1 2 3 4 5; do bluetoothctl --timeout 4 power on 2>&1 | grep -q succeeded && exit 0; sleep 1; done; exit 1
-	else rm -f /var/lib/cheip/bt-on; bluetoothctl --timeout 4 power off >/dev/null 2>&1; true; fi ;;
+	else rm -f /var/lib/cheip/bt-on; bluetoothctl --timeout 4 power off >/dev/null 2>&1; /usr/local/sbin/n9-bt update >/dev/null 2>&1; true; fi ;;
 btctl) shift; exec bluetoothctl "$@" ;;
 airplane)
 	mkdir -p /var/lib/cheip
 	if [ "$2" = on ]; then
 		: > /var/lib/cheip/airplane; $W disconnect >/dev/null; ip link set wlan0 down
-		bluetoothctl --timeout 4 power off >/dev/null 2>&1
+		bluetoothctl --timeout 4 power off >/dev/null 2>&1; /usr/local/sbin/n9-bt update >/dev/null 2>&1
 	else
 		rm -f /var/lib/cheip/airplane; ip link set wlan0 up; sleep 1; iw dev wlan0 set power_save off
 		[ -e /var/lib/cheip/wifi-off ] || { $W enable_network all; $W reconnect; } >/dev/null
+		/usr/local/sbin/n9-bt update >/dev/null 2>&1
 		[ -e /var/lib/cheip/bt-on ] && bluetoothctl --timeout 4 power on >/dev/null 2>&1
 	fi; true ;;
 netreset)
@@ -170,7 +174,13 @@ ui)
 	# screen on: full clock at once (ondemand falls to 300 MHz between two frames); off: save power
 	if [ "$2" = off ]; then g=ondemand; : > /run/cheip-screen-off; else g=performance; rm -f /run/cheip-screen-off; fi
 	/usr/local/sbin/n9-wifi-ps >/dev/null 2>&1 &
-	echo $g > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor ;;
+	echo $g > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
+	# the kernel forgets this at every change above
+	/usr/local/sbin/n9-standby-cpu
+	# Bluetooth's port closes a while into standby (n9-bt says why) and opens once the screen has settled
+	if [ $g = ondemand ]; then w=45; else w=3; fi
+	/usr/local/sbin/n9-bt update $w >/dev/null 2>&1 </dev/null &
+	true ;;
 boost) exit 0 ;;
 *) exit 1 ;;
 esac

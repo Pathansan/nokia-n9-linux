@@ -424,3 +424,26 @@ The helper gained bt, airplane, autotime, devname, netreset, perf, saver.
 - `/etc/n9/front-camera` turns it on in the shell; its content is the rotation: 90 (the owner looked: 270 was upside down).
   The rear one's 90 is confirmed too. Held sideways, the front picture turns the other way than the rear one (shell c1a930b).
 - After use both sensors are off and cam_pwrdm is in RET. Standby current was not measured again.
+
+## 2026-12-25: standby, where the battery goes
+The battery ran flat overnight (3.02 V). Measured with the charger paused or unplugged, screen dark with the dim clock, means:
+- Unplugged as it was: 127 mA (about 11.5 h from a new 1450 mAh battery). Cable in: about 155, the cable costs power itself.
+- Display output really off (DPMS, cable in): 154 -> 130 mA. Not done: the clock goes, and there is no power key if it fails.
+- Bluetooth's driver off its port: 127 -> 117 mA. Its open port (also with Bluetooth "off") sets a CPU wake-up limit of 555 us;
+  C5 needs 10 ms. Without it C5 60 % of the time and per in RET 80 times a second.
+- core never left ON in any test. Not the reason (alone): USB (it does sleep unplugged) and SHA12. That block never reports idle, also
+  without omap_sham; with its clock off (`tools/n9-sha12-test`) it does, but core stays on and the current is the same.
+  Not tried: all of that with the display off.
+- 100 to 15 % in 4.5 h that night needs about 270 mA. None of this explains it; `n9-battery` now keeps a record.
+
+Done:
+- `n9-bt`: takes the driver off when Bluetooth is off, and 45 s into standby with nothing connected; back 2-3 s after waking.
+  A paired headset cannot connect by itself while the screen is off.
+- `n9-battery` (service): a line every 10 minutes and at every plug or unplug in /var/log/n9-battery.csv, 2 x 256 KB at most;
+  switches off at 3.40 V (load added back) or 3.20 V as read, four readings in a row 15 s apart, never with the cable in.
+  Tried with made-up values only, never down to a real empty battery.
+- The text console's cursor no longer blinks: each blink sent the picture to the panel again (display interrupts 9.5 -> 1 a second).
+- `n9-standby-cpu`: ondemand looks 10 times a second in standby, not 50; 50 with sound playing or a Bluetooth device connected (at 10
+  the player missed 5-7 buffers in a few seconds, before 0-3). No saving measured for these last two.
+- Lead for that night, not fixed: in standby Wi-Fi went to 2.4 GHz and 8 s later back to 5 GHz (5785, seen 17:03), and stayed there with
+  22 interrupts a second. `n9-wifi-ps` looks only when the screen changes. 5 GHz cost about 90 mA more on 2026-12-24.

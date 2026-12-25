@@ -1,0 +1,9 @@
+#!/bin/sh
+# How often the CPU governor looks at the load in standby. 50 times a second keep a sleeping phone awake, 10 are enough;
+# but with music on, 10 are too few: the player falls behind (measured, pw-top). A Bluetooth device counts as music.
+S=/sys/devices/system/cpu/cpufreq/ondemand/sampling_rate
+[ -e $S ] || exit 0	# screen on: another governor
+r=100000
+grep -qs RUNNING /proc/asound/card*/pcm*p/sub*/status && r=20000
+[ -e /run/cheip-screen-off ] && [ -e /var/lib/cheip/bt-on ] && [ -e /sys/bus/serial/drivers/nokia-bluetooth/serial0-0 ] && r=20000
+read -r now < $S; [ "$now" = $r ] || echo $r > $S
