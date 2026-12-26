@@ -456,6 +456,13 @@ Wi-Fi in standby (the likely reason for that night, not proven: no record of the
   save off for two hours.
 
 ## 2026-12-26: the always-on clock without the display engine
+**Taken back the same night: it crashes the phone. Do not load `n9_aod` as it is.** Four kernel panics in 25 minutes, 150 to 460 s after
+each start, all the same: external abort in PollForValueKM < SGXResetInvalDC < SGXReset < SGXInitialise, from a GPU job of the shell. The
+GPU is powered up to draw the next minute while the display is still off, and its registers do not answer. Also at 800 MHz, so not the
+1 GHz step. Likely, not proven: the SGX needs something that dss kept on; the shell must then switch the output on before it draws, not
+before it shows the frame. The tests below missed it: the shell was paused in the link test, and the wake test never rested for long.
+The start script no longer loads the module; the shell is 650c311 again. The rest of this entry is as written before the crashes.
+
 The AMOLED panel has its own memory and refreshes itself, but dss stayed on all the time to show a clock that changes once a minute.
 - `tools/n9-aod` (kernel module, nothing flashed): with `park` set, switching the output off (DPMS) leaves the panel lit with its last
   picture; dss goes to RET. `idle` adds the panel's own idle mode (8 colours). Supplies and the touch controller are not touched.
