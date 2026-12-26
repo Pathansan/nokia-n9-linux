@@ -454,3 +454,29 @@ Wi-Fi in standby (the likely reason for that night, not proven: no record of the
   tries in a row did not last or there is no 2.4 GHz side. `n9-wifi-watch` runs it every 20 s, as before.
 - `n9-wifi-event`: disconnects within 30 s of such a try are no drops. Three of them in half an hour would have turned the radio's power
   save off for two hours.
+
+## 2026-12-26: the always-on clock without the display engine
+The AMOLED panel has its own memory and refreshes itself, but dss stayed on all the time to show a clock that changes once a minute.
+- `tools/n9-aod` (kernel module, nothing flashed): with `park` set, switching the output off (DPMS) leaves the panel lit with its last
+  picture; dss goes to RET. `idle` adds the panel's own idle mode (8 colours). Supplies and the touch controller are not touched.
+- The shell (cheip-os 'the panel holds the always-on clock') switches the output off 0.4 s after each standby frame and on before the next
+  one or the wake-up (about 25 ms). It checks `held`; if the panel did not keep the picture the output goes back on and stays on.
+  The clock is now white at 8 % instead of grey at 12 %: in idle mode a grey is either white or gone.
+- Loaded by 90-cheip-shell.start. Off: `touch /etc/n9/no-panel-rest` and restart, or `echo N` into the module's `park`.
+
+Measured, standby, cable in, charger paused, means:
+- Real shell, on and off in turn, 4 minutes each: 170 -> 150 mA (medians 165 -> 141). dss 0 -> 48 RET a second. C5 78 % and interrupts
+  the same, core still always ON. Not measured unplugged.
+- Shell paused, 56 readings each: output on 167, parked 162, parked + idle mode 149 (medians 164, 149, 136). Fewer rows scanned or a lower
+  brightness on top: nothing measurable, left out.
+
+What it took:
+- The link must go off through the ultra low power state. When the wires just dropped, 2 to 9 % of the returns left the panel garbling
+  everything at full speed while low power commands still worked; starting the link again or a Mark-1 by hand afterwards did not
+  cure it, only a panel reset did. With the lanes put to sleep first and woken by hand (Mark-1, as omapdss did up to 4.x):
+  650 returns, no error. The module still checks the link at full speed each time and resets the panel if it fails.
+- omapdrm's DSI reads return 0 when they work; mipi_dsi_dcs_get_power_mode() takes that for a failure.
+- `ignore_loglevel` from the boot loader put every kernel message on the hidden text console, up to 25 ms a line. Off once the shell starts.
+
+Checked: 23 double taps (injected into the touchscreen device) at random moments of the rest, all woke it; shell killed while parked;
+a restart. Not checked by eye: how the clock looks on the panel in idle mode.
