@@ -56,6 +56,15 @@
     ( sleep 30; kill -0 "$1" 2>/dev/null && rm -f /var/lib/n9/boot-tries ) &
   }
 
+  # the panel keeps the always-on clock while the display engine sleeps (tools/n9-aod).
+  # Without the module the shell leaves the output on, as before
+  AOD=/lib/modules/$(uname -r)/extra/n9_aod.ko
+  if [ -f "$AOD" ] && [ ! -e /etc/n9/no-panel-rest ] && ! grep -q '^n9_aod ' /proc/modules; then
+    insmod "$AOD" park=1 idle=1 2>>$LOG || echo "n9_aod did not load, the output stays on in standby" >>$LOG
+  fi
+  # the boot loader asks for every kernel message on the text console behind the shell: 25 ms a line. dmesg has them all
+  echo N > /sys/module/printk/parameters/ignore_loglevel 2>/dev/null
+
   gpu_fails=0
   while :; do
     rotate_log

@@ -79,6 +79,27 @@ module_param(held, bool, 0444);
 #define PHY_OVERRIDE		BIT(27)
 static void __iomem *dsi_regs;
 
+/*
+ * The GPU's clock source. After a start the register says 4, 192 MHz from DPLL4, while the kernel believes in its own
+ * choice, CORE/2 from DPLL3. So nothing keeps DPLL4 running for the GPU; the display engine did by accident. With
+ * that off, DPLL4 stops by itself, the GPU's registers do not answer (external abort in SGXReset) and the phone
+ * crashes. Set to what the kernel believes (195 MHz), it stays powered whatever the display does.
+ */
+#define CM_SGX_BASE		0x48004b00
+#define CM_SGX_FCLKEN		0x00
+#define CM_SGX_CLKSEL		0x40
+#define SGX_CORE_D2		5
+static void __iomem *cm_sgx;
+static unsigned int gpu_clock_found, gpu_refused_count;
+module_param(gpu_clock_found, uint, 0444);
+MODULE_PARM_DESC(gpu_clock_found, "the GPU's clock source when the module was loaded (5: as the kernel believes)");
+module_param(gpu_refused_count, uint, 0444);
+
+static bool gpu_clock_good(void)
+{
+	return (readl(cm_sgx + CM_SGX_CLKSEL) & 7) == SGX_CORE_D2;
+}
+
 static struct panel_drv_data *dd;
 static const struct drm_panel_funcs *orig;
 static struct drm_panel_funcs mine;
@@ -157,6 +178,10 @@ static int aod_disable(struct drm_panel *p)
 
 	if (!READ_ONCE(park) || !dd->enabled || dd->rotated)
 		return orig->disable(p);
+	if (!gpu_clock_good()) {
+		gpu_refused_count++;
+		return orig->disable(p);
+	}
 
 	mutex_lock(&dd->lock);
 	dd->dsi->mode_flags |= MIPI_DSI_MODE_LPM;
@@ -296,6 +321,17 @@ static int __init aod_init(void)
 		put_device(&bl->dev);
 		return -ENOMEM;
 	}
+	cm_sgx = ioremap(CM_SGX_BASE, 0x50);
+	if (!cm_sgx) {
+		iounmap(dsi_regs);
+		put_device(&bl->dev);
+		return -ENOMEM;
+	}
+	gpu_clock_found = readl(cm_sgx + CM_SGX_CLKSEL) & 7;
+	/* only while the GPU's clock is off; else it stays as it is and nothing is parked */
+	if (!gpu_clock_good() && !(readl(cm_sgx + CM_SGX_FCLKEN) & BIT(1)))
+		writel(SGX_CORE_D2, cm_sgx + CM_SGX_CLKSEL);
+	pr_info("n9_aod: GPU clock source %u -> %u\n", gpu_clock_found, readl(cm_sgx + CM_SGX_CLKSEL) & 7);
 	orig = dd->panel.funcs;
 	mine = *orig;
 	mine.disable = aod_disable;
@@ -313,6 +349,7 @@ static void __exit aod_exit(void)
 	unregister_reboot_notifier(&aod_nb);
 	WRITE_ONCE(dd->panel.funcs, orig);
 	msleep(300);
+	iounmap(cm_sgx);
 	iounmap(dsi_regs);
 }
 module_init(aod_init);
