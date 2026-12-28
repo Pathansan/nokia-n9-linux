@@ -11,6 +11,8 @@ $| = 1;
 use constant { I2C_RDWR => 0x0707, M_RD => 1 };
 my ($BCC_BUS, $BCC, $CHG_BUS, $CHG) = (0, 0x4a, 1, 0x6b);
 my $GAUGE = '/sys/class/power_supply/bq27521-0';
+my $VBUS = '/sys/devices/platform/68000000.ocp/48070000.i2c/i2c-0/0-0048/48070000.i2c:twl@48:twl4030-usb/vbus';
+sub vbus_on { open(my $f, '<', $VBUS) or return 1; my $v = <$f>; return 1 unless defined $v; chomp $v; return $v ne 'off'; }
 my ($TMIN, $TMAX, $VMAX, $PERIOD) = (0, 450, 4_300_000, 5);	# 0.1 C, uV, s
 
 my %fh;
@@ -40,6 +42,11 @@ my $run = 1;
 $SIG{TERM} = $SIG{INT} = sub { $run = 0 };
 my ($last, $hold) = ('', 0);
 while ($run) {
+	if (!vbus_on()) {
+		if ($last ne 'unplugged') { printf "unplugged (skipping I2C polling)\n"; $last = 'unplugged'; }
+		sleep $PERIOD;
+		next;
+	}
 	my ($uv, $t) = (gauge('voltage_now'), gauge('temp'));
 	my $why = !defined $uv || !defined $t ? 'gauge not answering'
 		: $t < $TMIN || $t > ($hold ? $TMAX - 30 : $TMAX) ? 'battery temperature out of range'
